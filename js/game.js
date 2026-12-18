@@ -193,6 +193,12 @@ function handleAction(state, playerId, action) {
       backToLobby(state);
       return okResult();
 
+    case 'end_game':
+      if (!isHost) return errorResult('Solo el anfitrión puede terminar la partida.');
+      if (state.phase === 'lobby' || state.phase === 'game_over') return errorResult('No hay partida en curso.');
+      endGame(state, null, 'El anfitrión terminó la partida antes de tiempo.');
+      return okResult();
+
     // --- Botones de emergencia del anfitrión cuando alguien se desconecta ---
 
     case 'skip_leader': {
@@ -301,7 +307,7 @@ function resolveQuest(state) {
   const success = fails < failsRequired(state.players.length, state.questIndex);
 
   state.questResults.push({ success, fails, team: [...state.proposedTeam] });
-  state.lastQuest = { success, fails, questNumber: state.questIndex + 1 };
+  state.lastQuest = { success, fails, questNumber: state.questIndex + 1, teamSize: state.proposedTeam.length };
   state.questCards = {};
 
   const wins = state.questResults.filter((r) => r.success).length;

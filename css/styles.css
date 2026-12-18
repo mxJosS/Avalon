@@ -534,11 +534,6 @@ button.seat:focus-visible .token { outline: 2px solid var(--gilt); outline-offse
   #app { max-width: 480px; padding-top: 32px; }
 }
 
-/* ---------- Menos movimiento ---------- */
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-}
 
 /* ---------- Ventana del QR ---------- */
 
@@ -646,3 +641,211 @@ button.seat:focus-visible .token { outline: 2px solid var(--gilt); outline-offse
 }
 .link-btn:hover { color: var(--vellum); }
 .link-btn.leave { margin-top: 8px; }
+
+/* ---------- Barra de arriba ---------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: -6px;
+}
+.topbar-room { color: var(--mist); font-size: 15px; }
+.topbar-room strong {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  color: var(--gilt);
+}
+.topbar-actions { display: flex; gap: 8px; }
+.chip-btn {
+  padding: 7px 12px;
+  border: 1px solid var(--gilt-soft);
+  border-radius: 6px;
+  background: rgba(17, 24, 51, 0.6);
+  color: var(--vellum);
+  font: 500 14px var(--body);
+  cursor: pointer;
+}
+.chip-btn:hover { border-color: var(--gilt); }
+.chip-btn[data-action="end-game"] { color: #F0B8B0; border-color: rgba(155, 48, 48, 0.6); }
+
+.verdict.team-none { background: rgba(169, 176, 198, 0.12); border-left: 4px solid var(--mist); }
+
+/* ============================================================
+   ANIMACIONES
+   Regla: el estado final es el estilo normal y la animación solo
+   recorre el camino hasta ahí. Así, con "reducir movimiento",
+   todo se ve completo sin animar.
+   ============================================================ */
+
+/* Un jugador se sienta en la mesa */
+.seat-enter { animation: seat-in 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.3) backwards; }
+@keyframes seat-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.4); }
+}
+
+/* La corona salta al nuevo líder */
+.leader-new .crown { animation: crown-drop 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) 0.1s backwards; }
+.leader-new .token { animation: leader-glow 1.2s ease-out; }
+@keyframes crown-drop {
+  from { opacity: 0; transform: translateY(-22px) rotate(-30deg) scale(1.4); }
+}
+@keyframes leader-glow {
+  0% { box-shadow: 0 0 0 0 rgba(201, 162, 74, 0.8); }
+  100% { box-shadow: 0 0 0 16px rgba(201, 162, 74, 0); }
+}
+
+/* ✓ / ✗ sobre los asientos después de votar */
+.vote-chip {
+  position: absolute;
+  left: -8px;
+  top: -6px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 13px/1 var(--body);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.vote-chip.yes { background: var(--azure); }
+.vote-chip.no { background: var(--oxblood); }
+.vote-chip.pop { animation: chip-pop 0.4s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+.seat:nth-child(odd) .vote-chip.pop { animation-delay: 0.08s; }
+@keyframes chip-pop {
+  from { opacity: 0; transform: scale(0); }
+}
+
+/* El sello cae sobre la mesa cuando termina la misión */
+.seal.stamp { animation: stamp 0.45s cubic-bezier(0.5, 0, 0.6, 1.4) var(--stamp-delay, 0s) backwards; }
+@keyframes stamp {
+  0% { opacity: 0; transform: scale(2.6) rotate(-18deg); }
+  70% { opacity: 1; transform: scale(0.9) rotate(3deg); }
+}
+
+/* La carta de rol se voltea al abrirla */
+.role-card { animation: none; }
+.role-card.flip-in {
+  animation: card-flip 0.55s cubic-bezier(0.3, 0.7, 0.3, 1) backwards;
+  transform-origin: 50% 40%;
+}
+@keyframes card-flip {
+  0% { opacity: 0; transform: perspective(900px) rotateY(-85deg) scale(0.92); }
+  60% { opacity: 1; }
+}
+
+/* El panel de la fase entra suave cuando cambia la fase */
+.panel-enter > * { animation: panel-in 0.35s ease-out backwards; }
+.panel-enter > *:nth-child(2) { animation-delay: 0.05s; }
+.panel-enter > *:nth-child(3) { animation-delay: 0.1s; }
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* Final: los roles se revelan asiento por asiento */
+.reveal-flip .token { animation: seat-reveal 0.5s ease-out calc(0.3s + var(--i) * 0.18s) backwards; }
+@keyframes seat-reveal {
+  from { transform: perspective(300px) rotateY(90deg); opacity: 0.3; }
+}
+.verdict.rise { animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) var(--rise-delay, 0s) backwards; }
+@keyframes rise {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+}
+
+/* Aviso flotante */
+.toast:not(.hidden) { animation: toast-in 0.25s ease-out; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+}
+
+/* ---------- Revelación de cartas de misión ---------- */
+
+.reveal {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(10, 14, 30, 0.88);
+  animation: fade-in 0.25s ease-out;
+}
+.reveal[hidden] { display: none; }
+@keyframes fade-in { from { opacity: 0; } }
+
+.reveal-box { width: min(100%, 420px); text-align: center; }
+.reveal-kicker { font-family: var(--display); font-style: italic; font-size: 22px; color: var(--gilt); }
+
+.qcards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: 18px 0 22px;
+}
+.qcard { width: 66px; height: 96px; perspective: 600px; }
+.qcard-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateY(180deg); /* estado final: boca arriba */
+  animation: qcard-flip 0.5s cubic-bezier(0.4, 0.1, 0.3, 1) calc(0.7s + var(--i) * 0.55s) backwards;
+}
+@keyframes qcard-flip {
+  from { transform: rotateY(0deg); }
+}
+.qcard:nth-child(n) .qcard-inner { animation-fill-mode: backwards; }
+.qcard { animation: deal 0.35s ease-out calc(var(--i) * 0.08s) backwards; }
+@keyframes deal {
+  from { opacity: 0; transform: translateY(-30px) rotate(-8deg); }
+}
+
+.qcard-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.qcard-back {
+  background:
+    repeating-linear-gradient(45deg, rgba(201, 162, 74, 0.22) 0 2px, transparent 2px 9px),
+    var(--oxblood);
+  box-shadow: inset 0 0 0 2px var(--gilt), 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.qcard-back img { width: 100%; height: 100%; object-fit: cover; }
+.qcard-front {
+  transform: rotateY(180deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 2px solid var(--gilt);
+  color: #fff;
+  font: 700 12px var(--body);
+}
+.qcard-front.success { background: radial-gradient(circle at 50% 35%, #6C95CC, var(--azure) 60%, #2E4E7C); }
+.qcard-front.fail { background: radial-gradient(circle at 50% 35%, #C25050, var(--oxblood) 60%, #5E1B1B); }
+.qcard-front img { width: 46px; height: 46px; object-fit: contain; }
+
+.reveal-result { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) var(--result-delay, 0s) backwards; }
+.reveal-result h2 { font-size: 34px; }
+.reveal-result.success h2 { color: #9DBDE8; }
+.reveal-result.fail h2 { color: #E59A92; }
+.reveal-result p { color: var(--mist); margin: 4px 0 14px; }
+.reveal-result .btn { margin: 0 auto; }
+
+/* ---------- Menos movimiento ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

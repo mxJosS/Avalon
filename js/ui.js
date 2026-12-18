@@ -14,6 +14,12 @@ let currentView = null;        // última vista recibida
 let selectedTeam = new Set();  // equipo que el líder va eligiendo
 let roleVisible = false;       // carta de rol oculta por defecto
 
+// Animaciones: solo se disparan cuando algo CAMBIA (no en cada redibujo)
+let anim = emptyAnim();
+let voteFlash = null;          // votos que se muestran unos segundos sobre los asientos
+let voteFlashTimer = null;
+let roleJustOpened = false;
+
 // ---------- Utilidades ----------
 
 // Siempre escapa los nombres antes de meterlos en innerHTML
@@ -118,6 +124,9 @@ function renderHome(status = '') {
   currentView = null;
   document.body.dataset.screen = 'home';
   closeQrDialog();
+  hideQuestReveal();
+  anim = emptyAnim();
+  voteFlash = null;
 
   const invited = invitedRoomCode();
   if (!status && invited) status = `Te invitaron a la sala ${invited}. Escribe tu nombre y toca Unirme.`;
@@ -163,31 +172,79 @@ function renderHome(status = '') {
 
 // ---------- Pantalla de juego ----------
 
+function emptyAnim() {
+  return { newSeats: new Set(), leaderMoved: false, phaseChanged: false, questReveal: null, gameOver: false };
+}
+
+// Compara la vista anterior con la nueva para saber qué animar
+function detectChanges(prev, view) {
+  const a = emptyAnim();
+  if (!prev || prev === view || prev.roomCode !== view.roomCode) return a;
+
+  const before = new Set(prev.players.map((p) => p.id));
+  for (const p of view.players) if (!before.has(p.id)) a.newSeats.add(p.id);
+
+  a.phaseChanged = prev.phase !== view.phase;
+  a.leaderMoved = view.phase !== 'lobby' && view.phase !== 'game_over' && prev.leaderId !== view.leaderId;
+  a.gameOver = prev.phase !== 'game_over' && view.phase === 'game_over';
+
+  const q = view.lastQuest;
+  if (q && (!prev.lastQuest || prev.lastQuest.questNumber !== q.questNumber)) a.questReveal = q;
+
+  if (view.lastVote && JSON.stringify(view.lastVote) !== JSON.stringify(prev.lastVote)) {
+    voteFlash = { votes: view.lastVote.votes, fresh: true };
+    clearTimeout(voteFlashTimer);
+    voteFlashTimer = setTimeout(() => {
+      voteFlash = null;
+      if (currentView) renderView(currentView);
+    }, 4500);
+  }
+  return a;
+}
+
 function renderView(view) {
+  anim = detectChanges(currentView, view);
   currentView = view;
   document.body.dataset.screen = 'game';
+  if (anim.questReveal) showQuestReveal(anim.questReveal);
 
   // Solo conservamos la selección mientras yo sea el líder eligiendo
   if (view.phase !== 'team_building' || view.leaderId !== view.myId) selectedTeam.clear();
 
   preloadGameImages(); // ya estamos en una sala: bajamos las imágenes mientras esperan
 
-  const leave = '<button class="link-btn leave" data-action="leave-room">Salir de la sala</button>';
-
   if (view.phase === 'lobby') {
     roleVisible = false;
-    app.innerHTML = renderLobby(view) + leave;
-    return;
+    app.innerHTML = renderTopbar(view) + renderLobby(view);
+  } else {
+    closeQrDialog(); // ya empezó la partida
+    app.innerHTML =
+      renderTopbar(view) +
+      renderRoleCard(view) +
+      renderTable(view, renderTableCenter(view)) +
+      `<section class="panel ${anim.phaseChanged ? 'panel-enter' : ''}">${renderPhase(view)}</section>` +
+      renderLastResults(view);
   }
 
-  closeQrDialog(); // ya empezó la partida
+  // Lo "nuevo" ya se animó una vez; en el siguiente redibujo no se repite
+  if (voteFlash) voteFlash.fresh = false;
+  roleJustOpened = false;
+}
 
-  app.innerHTML =
-    renderRoleCard(view) +
-    renderTable(view, renderTableCenter(view)) +
-    `<section class="panel">${renderPhase(view)}</section>` +
-    renderLastResults(view) +
-    leave;
+// Barra de arriba: código de sala, Terminar (anfitrión) y Salir
+function renderTopbar(view) {
+  const inGame = view.phase !== 'lobby' && view.phase !== 'game_over';
+  const endButton = isHostView(view) && inGame
+    ? '<button class="chip-btn" data-action="end-game">Terminar partida</button>'
+    : '';
+  return `
+    <header class="topbar">
+      <span class="topbar-room">Sala <strong>${escapeHtml(view.roomCode || '')}</strong></span>
+      <div class="topbar-actions">
+        ${endButton}
+        <button class="chip-btn" data-action="leave-room">Salir</button>
+      </div>
+    </header>`;
 }
 
 // ---------- La mesa redonda ----------
@@ -225,6 +282,9 @@ function renderTable(view, centerHtml) {
     if (done) classes.push('is-done');
     if (reveal) classes.push(`team-${reveal.team}`);
     if (view.phase === 'game_over' && p.id === view.assassinTargetId) classes.push('is-target');
+    if (anim.newSeats.has(p.id)) classes.push('seat-enter');
+    if (anim.leaderMoved && p.id === view.leaderId) classes.push('leader-new');
+    if (anim.gameOver && reveal) classes.push('reveal-flip');
 
     let action = '';
     if (mode === 'pick-team') action = `data-action="toggle-member" aria-pressed="${inTeam}"`;
@@ -234,12 +294,13 @@ function renderTable(view, centerHtml) {
     const label = `${escapeHtml(p.name)}${p.id === view.myId ? ' (tú)' : ''}`;
 
     return `
-      <${tag} class="${classes.join(' ')}" style="--x:${x.toFixed(2)}%; --y:${y.toFixed(2)}%"
+      <${tag} class="${classes.join(' ')}" style="--x:${x.toFixed(2)}%; --y:${y.toFixed(2)}%; --i:${i}"
               data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" ${action}
               aria-label="${label}${p.id === view.leaderId ? ', líder' : ''}">
         <span class="token">
           ${p.id === view.leaderId ? '<span class="crown" aria-hidden="true">♛</span>' : ''}
           ${reveal ? roleThumb(reveal.role, 'seat') : initials(p.name)}
+          ${voteChip(p.id)}
         </span>
         <span class="seat-name">${escapeHtml(p.name)}</span>
       </${tag}>`;
@@ -252,6 +313,13 @@ function renderTable(view, centerHtml) {
     </section>`;
 }
 
+// ✓ o ✗ sobre el asiento justo después de una votación
+function voteChip(playerId) {
+  if (!voteFlash || !(playerId in voteFlash.votes)) return '';
+  const yes = voteFlash.votes[playerId];
+  return `<span class="vote-chip ${yes ? 'yes' : 'no'} ${voteFlash.fresh ? 'pop' : ''}" aria-label="${yes ? 'aprobó' : 'rechazó'}">${yes ? '✓' : '✗'}</span>`;
+}
+
 function renderTableCenter(view) {
   const seals = view.questSizes.map((size, i) => {
     const result = view.questResults[i];
@@ -260,12 +328,14 @@ function renderTableCenter(view) {
     let inner = size;
     if (result) {
       cls += result.success ? ' success' : ' fail';
+      if (anim.questReveal && anim.questReveal.questNumber === i + 1) cls += ' stamp';
       inner = `${result.success ? '✓' : '✗'}${optionalImg(result.success ? 'assets/seal-success.webp' : 'assets/seal-fail.webp')}`;
     } else if (i === view.questIndex) {
       cls += ' current';
     }
     const title = `Misión ${i + 1}: equipo de ${size}${twoFails ? ', necesita 2 fracasos' : ''}`;
-    return `<span class="${cls}" title="${title}">${inner}${twoFails && !result ? '<i class="two">2✗</i>' : ''}</span>`;
+    const delay = anim.questReveal ? `style="--stamp-delay:${questRevealSeconds(anim.questReveal)}s"` : '';
+    return `<span class="${cls}" ${delay} title="${title}">${inner}${twoFails && !result ? '<i class="two">2✗</i>' : ''}</span>`;
   }).join('');
 
   const pips = Array.from({ length: max_rejections }, (_, i) =>
@@ -395,7 +465,7 @@ function renderRoleCard(view) {
     : '';
 
   return `
-    <section class="role-card team-${me.team}">
+    <section class="role-card team-${me.team} ${roleJustOpened ? 'flip-in' : ''}">
       <div class="role-art">
         <span class="role-letter" aria-hidden="true">${me.roleName[0]}</span>
         ${optionalImg(roleImage(me.role), me.roleName)}
@@ -539,9 +609,15 @@ function renderGameOver(view) {
       <span><strong>${nameOf(view, r.id)}</strong> ${r.roleName}${r.id === view.assassinTargetId ? ' (asesinado)' : ''}</span>
     </li>`).join('');
 
+  let title = 'Partida terminada';
+  if (view.winner === 'good') title = 'Ganan los leales a Arturo';
+  if (view.winner === 'evil') title = 'Ganan los siervos de Mordred';
+  const rise = anim.gameOver ? 'rise' : '';
+  const delay = anim.gameOver && anim.questReveal ? `style="--rise-delay:${questRevealSeconds(anim.questReveal) + 0.8}s"` : '';
+
   return `
-    <div class="verdict team-${view.winner}">
-      <h2>${view.winner === 'good' ? 'Ganan los leales a Arturo' : 'Ganan los siervos de Mordred'}</h2>
+    <div class="verdict team-${view.winner || 'none'} ${rise}" ${delay}>
+      <h2>${title}</h2>
       <p>${escapeHtml(view.winReason)}</p>
     </div>
     <ul class="reveal-list">${list}</ul>
@@ -573,6 +649,61 @@ function renderLastResults(view) {
 
   return html ? `<section class="log"><h3>Lo último que pasó</h3>${html}</section>` : '';
 }
+
+// ---------- Revelación de cartas al terminar una misión ----------
+
+const revealEl = document.getElementById('reveal');
+let revealTimer = null;
+
+// Segundos hasta que se ve el resultado (después de voltear todas las cartas)
+function questRevealSeconds(q) {
+  return 0.7 + q.teamSize * 0.55 + 0.3;
+}
+
+function showQuestReveal(q) {
+  // Las cartas salen revueltas, como en el juego de mesa: nadie sabe quién jugó cuál
+  const cards = shuffle([
+    ...Array(q.fails).fill(false),
+    ...Array(Math.max(q.teamSize - q.fails, 0)).fill(true),
+  ]);
+
+  const cardsHtml = cards.map((ok, i) => `
+    <div class="qcard" style="--i:${i}">
+      <div class="qcard-inner">
+        <div class="qcard-face qcard-back">${optionalImg('assets/card-back.webp')}</div>
+        <div class="qcard-face qcard-front ${ok ? 'success' : 'fail'}">
+          ${optionalImg(ok ? 'assets/seal-success.webp' : 'assets/seal-fail.webp')}
+          <span>${ok ? 'Éxito' : 'Fracaso'}</span>
+        </div>
+      </div>
+    </div>`).join('');
+
+  const seconds = questRevealSeconds(q);
+  revealEl.innerHTML = `
+    <div class="reveal-box" style="--result-delay:${seconds}s" role="dialog" aria-label="Resultado de la misión ${q.questNumber}">
+      <p class="reveal-kicker">Misión ${q.questNumber}</p>
+      <div class="qcards">${cardsHtml}</div>
+      <div class="reveal-result ${q.success ? 'success' : 'fail'}">
+        <h2>${q.success ? 'Misión cumplida' : 'La misión fracasó'}</h2>
+        <p>${q.fails === 0 ? 'Nadie jugó fracaso.' : `Hubo ${q.fails} carta(s) de fracaso.`}</p>
+        <button class="btn ghost small" data-reveal="close">Continuar</button>
+      </div>
+    </div>`;
+  revealEl.hidden = false;
+
+  clearTimeout(revealTimer);
+  revealTimer = setTimeout(hideQuestReveal, (seconds + 3) * 1000);
+}
+
+function hideQuestReveal() {
+  clearTimeout(revealTimer);
+  revealEl.hidden = true;
+  revealEl.innerHTML = '';
+}
+
+revealEl.addEventListener('click', (e) => {
+  if (e.target === revealEl || e.target.closest('[data-reveal="close"]')) hideQuestReveal();
+});
 
 // ---------- QR para invitar ----------
 
@@ -661,6 +792,7 @@ app.addEventListener('click', (e) => {
     }
     case 'toggle-role':
       roleVisible = !roleVisible;
+      roleJustOpened = roleVisible;
       renderView(currentView);
       break;
     case 'resume-session':
@@ -678,6 +810,11 @@ app.addEventListener('click', (e) => {
       if (confirm(msg)) leaveRoom();
       break;
     }
+    case 'end-game':
+      if (confirm('¿Terminar la partida? Se revelan los roles de todos y pueden jugar otra vez.')) {
+        sendAction({ type: 'end_game' });
+      }
+      break;
     case 'skip-leader':
       sendAction({ type: 'skip_leader' });
       break;

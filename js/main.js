@@ -149,6 +149,14 @@ function handleHostMessage(peerId, msg) {
     hostConn.sendTo(peerId, { type: 'pong' });
     return;
   }
+  if (msg.type === 'leave') {
+    // Se fue a propósito: en el lobby deja su lugar; en partida queda desconectado
+    peerToPlayer.delete(peerId);
+    playerToPeer.delete(playerId);
+    hostConn.closePeer(peerId);
+    playerGone(playerId);
+    return;
+  }
   processAction(playerId, msg);
 }
 
@@ -315,6 +323,9 @@ function connectClient() {
         setConnectionBanner(false);
         saveSession({});
         renderView(msg.view);
+      } else if (msg.type === 'room_closed') {
+        showToast('El anfitrión cerró la sala.');
+        leaveRoom();
       } else if (msg.type === 'error') {
         showToast(msg.error);
         // Si me rechazaron al entrar (nombre repetido, sala llena...), vuelvo al inicio
@@ -426,6 +437,21 @@ function stopHost() {
 
 // Salir de la sala a propósito (o cuando no se pudo entrar)
 function leaveRoom() {
+  // Avisamos antes de cortar para que nadie se quede esperando
+  if (mode === 'client' && clientConn) clientConn.send({ type: 'leave' });
+  if (mode === 'host' && hostConn) {
+    for (const peerId of playerToPeer.values()) hostConn.sendTo(peerId, { type: 'room_closed' });
+  }
+  const oldClient = clientConn;
+  const oldHost = hostConn;
+  clientConn = null;
+  hostConn = null;
+  // Damos un momento para que salgan los mensajes y luego cerramos
+  setTimeout(() => {
+    if (oldClient) oldClient.close();
+    if (oldHost && oldHost.peer && !oldHost.peer.destroyed) oldHost.peer.destroy();
+  }, 400);
+
   stopClient();
   stopHost();
   clearSession();
