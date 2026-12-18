@@ -64,6 +64,9 @@ function preloadGameImages() {
   const files = ['assets/card-back.webp', 'assets/table.webp', 'assets/bg-game.webp',
     'assets/seal-success.webp', 'assets/seal-fail.webp'];
   for (const id of Object.keys(roles)) files.push(roleImage(id), roleThumbImage(id));
+  // Stickers: primero las minis de la bandeja, luego las grandes del chat (STICKERS viene de chat.js)
+  for (const st of STICKERS) files.push(stickerSrc(st.id, true));
+  for (const st of STICKERS) files.push(stickerSrc(st.id));
   const load = () => files.forEach((src) => { const img = new Image(); img.decoding = 'async'; img.src = src; });
   // Esperamos a que el navegador esté libre para no frenar la pantalla actual
   if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 2000 });

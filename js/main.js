@@ -85,18 +85,41 @@ let lastTick = 0;
 let chatLog = [];
 const lastChatAt = new Map();
 
-function handleChat(playerId, rawText) {
+// payload: { text } o { sticker }  y opcionalmente { replyTo: id del mensaje que se responde }
+function handleChat(playerId, payload) {
   const player = findPlayer(gameState, playerId);
-  if (!player) return;
-  const text = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  if (!text) return;
+  if (!player || !payload) return;
+
+  const message = { id: randomId(8), playerId, name: player.name, ts: Date.now() };
+
+  if (payload.sticker) {
+    // Solo stickers que existen (STICKERS viene de chat.js)
+    if (!STICKERS.some((s) => s.id === payload.sticker)) return;
+    message.sticker = payload.sticker;
+  } else {
+    const text = String(payload.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!text) return;
+    message.text = text;
+  }
+
+  // Respuesta: copiamos la cita del mensaje original que guarda el anfitrión
+  // (no la que manda el jugador, para que nadie invente citas)
+  if (payload.replyTo) {
+    const original = chatLog.find((m) => m.id === payload.replyTo);
+    if (original) {
+      message.replyTo = {
+        id: original.id,
+        name: original.name,
+        text: original.text ? original.text.slice(0, 90) : null,
+        sticker: original.sticker || null,
+      };
+    }
+  }
 
   // Máximo un mensaje cada 0.6 s por jugador
-  const now = Date.now();
-  if (now - (lastChatAt.get(playerId) || 0) < 600) return;
-  lastChatAt.set(playerId, now);
+  if (message.ts - (lastChatAt.get(playerId) || 0) < 600) return;
+  lastChatAt.set(playerId, message.ts);
 
-  const message = { id: randomId(8), playerId, name: player.name, text, ts: now };
   chatLog.push(message);
   if (chatLog.length > 100) chatLog.shift();
   sendToEveryone({ type: 'chat', message });
@@ -192,7 +215,7 @@ function handleHostMessage(peerId, msg) {
     return;
   }
   if (msg.type === 'chat') {
-    handleChat(playerId, msg.text);
+    handleChat(playerId, { text: msg.text, sticker: msg.sticker, replyTo: msg.replyTo });
     return;
   }
   if (msg.type === 'leave') {
@@ -436,13 +459,14 @@ function startClientHeartbeat() {
 
 // ---------- Mandar un mensaje de chat (lo usa chat.js) ----------
 
-function sendChat(text) {
+// payload: { text } o { sticker }, con { replyTo } opcional
+function sendChat(payload) {
   if (mode === 'host') {
-    handleChat(myId, text);
+    handleChat(myId, payload);
     return true;
   }
   if (clientConn && clientConn.isOpen()) {
-    clientConn.send({ type: 'chat', text });
+    clientConn.send({ type: 'chat', ...payload });
     return true;
   }
   showToast('Sin conexión. Tu mensaje no se envió.');
