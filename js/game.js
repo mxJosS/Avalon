@@ -430,6 +430,11 @@ function getPlayerView(state, playerId) {
     winner: state.winner,
     winReason: state.winReason,
     assassinTargetId: state.assassinTargetId,
+    // Cuando los leales ganan 3 misiones, los malvados se revelan ante todos
+    // (como en el juego de mesa) para ayudar al Asesino a encontrar a Merlín
+    revealedEvil: state.phase === 'assassination'
+      ? state.players.filter(isEvil).map((p) => ({ id: p.id, role: p.role, roleName: roles[p.role].name, team: 'evil' }))
+      : null,
     // Los roles de todos solo se revelan al final
     revealedRoles: state.phase === 'game_over'
       ? state.players.map((p) => ({ id: p.id, role: p.role, roleName: roles[p.role].name, team: roles[p.role].team }))

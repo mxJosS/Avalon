@@ -92,10 +92,23 @@ function setConnectionBanner(show, text = 'Reconectando…') {
 }
 
 connBanner.addEventListener('click', (e) => {
-  if (e.target.closest('[data-conn="leave"]') && confirm('¿Salir de la sala? Podrás volver a entrar con el código.')) {
-    leaveRoom();
-  }
+  if (e.target.closest('[data-conn="leave"]')) askLeaveRoom();
 });
+
+// Modal de Salir (lo usan la barra de arriba y el aviso de reconexión)
+async function askLeaveRoom() {
+  const host = currentView && isHostView(currentView);
+  const ok = await confirmModal({
+    title: host ? '¿Cerrar la sala?' : '¿Salir de la sala?',
+    message: host
+      ? 'Eres el anfitrión: si sales, la sala se cierra y la partida se acaba para todos.'
+      : 'Tu lugar en la mesa se queda guardado. Puedes volver a entrar con el código de sala.',
+    confirmLabel: host ? 'Cerrar sala' : 'Salir',
+    cancelLabel: 'Quedarme',
+    danger: true,
+  });
+  if (ok) leaveRoom();
+}
 
 function showToast(message) {
   toastEl.textContent = message;
@@ -123,6 +136,8 @@ function invitedRoomCode() {
 function renderHome(status = '') {
   currentView = null;
   document.body.dataset.screen = 'home';
+  showChatButton(false);
+  closeModal();
   closeQrDialog();
   hideQuestReveal();
   anim = emptyAnim();
@@ -173,7 +188,10 @@ function renderHome(status = '') {
 // ---------- Pantalla de juego ----------
 
 function emptyAnim() {
-  return { newSeats: new Set(), leaderMoved: false, phaseChanged: false, questReveal: null, gameOver: false };
+  return {
+    newSeats: new Set(), leaderMoved: false, phaseChanged: false,
+    questReveal: null, gameOver: false, evilReveal: false, assassinResult: false,
+  };
 }
 
 // Compara la vista anterior con la nueva para saber qué animar
@@ -187,6 +205,8 @@ function detectChanges(prev, view) {
   a.phaseChanged = prev.phase !== view.phase;
   a.leaderMoved = view.phase !== 'lobby' && view.phase !== 'game_over' && prev.leaderId !== view.leaderId;
   a.gameOver = prev.phase !== 'game_over' && view.phase === 'game_over';
+  a.evilReveal = prev.phase !== 'assassination' && view.phase === 'assassination';
+  a.assassinResult = a.gameOver && prev.phase === 'assassination' && !!view.assassinTargetId;
 
   const q = view.lastQuest;
   if (q && (!prev.lastQuest || prev.lastQuest.questNumber !== q.questNumber)) a.questReveal = q;
@@ -206,7 +226,19 @@ function renderView(view) {
   anim = detectChanges(currentView, view);
   currentView = view;
   document.body.dataset.screen = 'game';
-  if (anim.questReveal) showQuestReveal(anim.questReveal);
+  showChatButton(true);
+  if (view.phase !== 'assassination') assassinPickerShown = false;
+  // De vuelta en el lobby: se cierran pantallas grandes de la partida anterior
+  if (view.phase === 'lobby') {
+    if (revealActive) hideQuestReveal();
+    if (modalEl.open && modalEl.classList.contains('assassin')) closeModal();
+  }
+
+  // Pantallas grandes, en orden
+  if (anim.questReveal) { const q = anim.questReveal; queueReveal(() => questRevealScreen(q)); }
+  if (anim.evilReveal) queueReveal(() => evilRevealScreen(currentView));
+  if (anim.assassinResult) queueReveal(() => assassinationScreen(currentView));
+  else if (anim.gameOver && view.winner) queueReveal(() => verdictScreen(currentView));
 
   // Solo conservamos la selección mientras yo sea el líder eligiendo
   if (view.phase !== 'team_building' || view.leaderId !== view.myId) selectedTeam.clear();
@@ -225,6 +257,8 @@ function renderView(view) {
       `<section class="panel ${anim.phaseChanged ? 'panel-enter' : ''}">${renderPhase(view)}</section>` +
       renderLastResults(view);
   }
+
+  maybeOpenAssassinPicker();
 
   // Lo "nuevo" ya se animó una vez; en el siguiente redibujo no se repite
   if (voteFlash) voteFlash.fresh = false;
@@ -259,7 +293,7 @@ function seatMode(view) {
 function renderTable(view, centerHtml) {
   const n = view.players.length;
   const mode = seatMode(view);
-  const revealed = view.revealedRoles || [];
+  const revealed = view.revealedRoles || view.revealedEvil || [];
 
   const seats = view.players.map((p, i) => {
     // Repartimos a los jugadores en círculo, empezando arriba y en sentido horario
@@ -288,7 +322,7 @@ function renderTable(view, centerHtml) {
 
     let action = '';
     if (mode === 'pick-team') action = `data-action="toggle-member" aria-pressed="${inTeam}"`;
-    if (mode === 'assassinate' && p.id !== view.myId) action = 'data-action="assassinate"';
+    if (mode === 'assassinate' && p.id !== view.myId && !reveal) action = 'data-action="assassinate"';
     const tag = action ? 'button' : 'div';
 
     const label = `${escapeHtml(p.name)}${p.id === view.myId ? ' (tú)' : ''}`;
@@ -591,14 +625,22 @@ function renderQuest(view) {
 }
 
 function renderAssassination(view) {
+  const evil = (view.revealedEvil || []).map((e) => `<li>${nameOf(view, e.id)} <small>${e.roleName}</small></li>`).join('');
+  const evilList = `<ul class="evil-list">${evil}</ul>`;
+
   if (!view.me || view.me.role !== 'ASSASSIN') {
+    const assassin = (view.revealedEvil || []).find((e) => e.role === 'ASSASSIN');
     return `
-      <h2>Los buenos ganaron 3 misiones</h2>
-      <p>El Asesino tiene una última oportunidad. Si adivina quién es Merlín, ganan los malos.</p>`;
+      <h2>El Asesino busca a Merlín</h2>
+      <p>${assassin ? nameOf(view, assassin.id) : 'El Asesino'} está decidiendo. Si encuentra a Merlín, ganan los malos.</p>
+      <p class="hint">Los siervos de Mordred se revelaron:</p>
+      ${evilList}`;
   }
   return `
-    <h2>¿Quién es Merlín?</h2>
-    <p>Habla con tus compañeros malvados y toca en la mesa a quien quieras asesinar.</p>`;
+    <h2>Eres el Asesino</h2>
+    <p>Platícalo con tu equipo y elige a quién crees que es Merlín.</p>
+    ${evilList}
+    <button class="btn reject" data-action="open-assassin">Elegir a quién asesinar</button>`;
 }
 
 function renderGameOver(view) {
@@ -650,17 +692,68 @@ function renderLastResults(view) {
   return html ? `<section class="log"><h3>Lo último que pasó</h3>${html}</section>` : '';
 }
 
-// ---------- Revelación de cartas al terminar una misión ----------
+// ---------- Revelaciones (pantallas grandes que van una tras otra) ----------
+//
+// Orden posible al terminar una misión:
+//   cartas de la misión -> los malos se revelan -> (Asesino elige) -> resultado
+// Cada pantalla se muestra cuando se cierra la anterior.
 
 const revealEl = document.getElementById('reveal');
+const revealQueue = [];
+let revealActive = false;
 let revealTimer = null;
+let assassinPickerShown = false;
 
-// Segundos hasta que se ve el resultado (después de voltear todas las cartas)
+// build() devuelve { html, autoClose } ; autoClose en segundos (o 0 = esperar botón)
+function queueReveal(build) {
+  revealQueue.push(build);
+  if (!revealActive) nextReveal();
+}
+
+function nextReveal() {
+  clearTimeout(revealTimer);
+  const build = revealQueue.shift();
+  if (!build) {
+    revealActive = false;
+    revealEl.hidden = true;
+    revealEl.innerHTML = '';
+    afterRevealsDone();
+    return;
+  }
+  revealActive = true;
+  const { html, autoClose } = build();
+  revealEl.innerHTML = html;
+  revealEl.hidden = false;
+  const btn = revealEl.querySelector('[data-reveal="close"]');
+  if (btn) btn.focus({ preventScroll: true });
+  if (autoClose) revealTimer = setTimeout(nextReveal, autoClose * 1000);
+}
+
+// Quita todo (al salir de la sala)
+function hideQuestReveal() {
+  revealQueue.length = 0;
+  clearTimeout(revealTimer);
+  revealActive = false;
+  revealEl.hidden = true;
+  revealEl.innerHTML = '';
+}
+
+revealEl.addEventListener('click', (e) => {
+  if (e.target.closest('[data-reveal="close"]')) nextReveal();
+});
+
+// Cuando terminan las revelaciones: si soy el Asesino, abro mi modal
+function afterRevealsDone() {
+  maybeOpenAssassinPicker();
+}
+
+// Segundos hasta que se ve el resultado de la misión (después de voltear las cartas)
 function questRevealSeconds(q) {
   return 0.7 + q.teamSize * 0.55 + 0.3;
 }
 
-function showQuestReveal(q) {
+// 1) Cartas de la misión
+function questRevealScreen(q) {
   // Las cartas salen revueltas, como en el juego de mesa: nadie sabe quién jugó cuál
   const cards = shuffle([
     ...Array(q.fails).fill(false),
@@ -679,31 +772,159 @@ function showQuestReveal(q) {
     </div>`).join('');
 
   const seconds = questRevealSeconds(q);
-  revealEl.innerHTML = `
-    <div class="reveal-box" style="--result-delay:${seconds}s" role="dialog" aria-label="Resultado de la misión ${q.questNumber}">
-      <p class="reveal-kicker">Misión ${q.questNumber}</p>
-      <div class="qcards">${cardsHtml}</div>
-      <div class="reveal-result ${q.success ? 'success' : 'fail'}">
-        <h2>${q.success ? 'Misión cumplida' : 'La misión fracasó'}</h2>
-        <p>${q.fails === 0 ? 'Nadie jugó fracaso.' : `Hubo ${q.fails} carta(s) de fracaso.`}</p>
-        <button class="btn ghost small" data-reveal="close">Continuar</button>
-      </div>
-    </div>`;
-  revealEl.hidden = false;
-
-  clearTimeout(revealTimer);
-  revealTimer = setTimeout(hideQuestReveal, (seconds + 3) * 1000);
+  return {
+    autoClose: seconds + 3,
+    html: `
+      <div class="reveal-box" style="--result-delay:${seconds}s" role="dialog" aria-label="Resultado de la misión ${q.questNumber}">
+        <p class="reveal-kicker">Misión ${q.questNumber}</p>
+        <div class="qcards">${cardsHtml}</div>
+        <div class="reveal-result ${q.success ? 'success' : 'fail'}">
+          <h2>${q.success ? 'Misión cumplida' : 'La misión fracasó'}</h2>
+          <p>${q.fails === 0 ? 'Nadie jugó fracaso.' : `Hubo ${q.fails} carta(s) de fracaso.`}</p>
+          <button class="btn ghost small" data-reveal="close">Continuar</button>
+        </div>
+      </div>`,
+  };
 }
 
-function hideQuestReveal() {
-  clearTimeout(revealTimer);
-  revealEl.hidden = true;
-  revealEl.innerHTML = '';
+// 2) Los leales ganaron 3 misiones: los malvados se revelan ante todos
+function evilRevealScreen(view) {
+  const iAmAssassin = view.me && view.me.role === 'ASSASSIN';
+  const cards = view.revealedEvil.map((e, i) => `
+    <div class="evil-card" style="--i:${i}">
+      ${roleThumb(e.role, 'lg')}
+      <strong>${nameOf(view, e.id)}</strong>
+      <small>${e.roleName}</small>
+    </div>`).join('');
+  const lastDelay = 1.4 + view.revealedEvil.length * 0.45;
+
+  return {
+    autoClose: 0,
+    html: `
+      <div class="reveal-box evil-reveal" style="--end-delay:${lastDelay}s" role="dialog" aria-label="Los malvados se revelan">
+        <p class="reveal-kicker">Los leales cumplieron 3 misiones</p>
+        <h2 class="evil-title">Los siervos de Mordred se revelan</h2>
+        <div class="evil-cards">${cards}</div>
+        <div class="evil-end">
+          <p>${iAmAssassin
+            ? 'Eres el Asesino. Si encuentras a Merlín, los malos ganan la partida.'
+            : 'Última oportunidad: si el Asesino encuentra a Merlín, ganan los malos.'}</p>
+          <button class="btn ${iAmAssassin ? 'reject' : 'primary'}" data-reveal="close">
+            ${iAmAssassin ? 'Elegir a quién asesinar' : 'Continuar'}
+          </button>
+        </div>
+      </div>`,
+  };
 }
 
-revealEl.addEventListener('click', (e) => {
-  if (e.target === revealEl || e.target.closest('[data-reveal="close"]')) hideQuestReveal();
-});
+// 3) Resultado del asesinato: la carta del elegido se voltea
+function assassinationScreen(view) {
+  const target = view.revealedRoles.find((r) => r.id === view.assassinTargetId);
+  const player = view.players.find((p) => p.id === target.id);
+  const name = nameOf(view, target.id);
+  const wasMerlin = target.role === 'MERLIN';
+
+  return {
+    autoClose: 0,
+    html: `
+      <div class="reveal-box kill-reveal ${wasMerlin ? 'hit' : 'miss'}" role="dialog" aria-label="Resultado del asesinato">
+        <p class="reveal-kicker">El Asesino eligió a…</p>
+        <div class="kill-card">
+          <div class="kill-inner">
+            <div class="kill-face kill-back">
+              <span class="kill-initials">${initials(player.name)}</span>
+              <strong>${name}</strong>
+            </div>
+            <div class="kill-face kill-front team-${target.team}">
+              ${roleThumb(target.role, 'xl')}
+              <strong>${name}</strong>
+              <small>${target.roleName}</small>
+            </div>
+          </div>
+          <span class="dagger" aria-hidden="true">🗡</span>
+        </div>
+        <div class="kill-end">
+          <h2>${wasMerlin ? '¡Era Merlín!' : 'No era Merlín'}</h2>
+          <p>${wasMerlin
+            ? 'Los siervos de Mordred ganan la partida.'
+            : 'Merlín sigue a salvo. Los leales a Arturo ganan la partida.'}</p>
+          <button class="btn ghost small" data-reveal="close">Ver los roles</button>
+        </div>
+      </div>`,
+  };
+}
+
+// 4) Veredicto (cuando se gana sin asesinato: 3 misiones fallidas, 5 rechazos o sin Merlín)
+function verdictScreen(view) {
+  const good = view.winner === 'good';
+  return {
+    autoClose: 0,
+    html: `
+      <div class="reveal-box verdict-reveal team-${view.winner}" role="dialog" aria-label="Resultado de la partida">
+        <div class="burst" aria-hidden="true"></div>
+        ${optionalImg('assets/logo.webp', '', 'verdict-logo')}
+        <h2>${good ? 'Ganan los leales a Arturo' : 'Ganan los siervos de Mordred'}</h2>
+        <p>${escapeHtml(view.winReason)}</p>
+        <button class="btn primary" data-reveal="close">Ver los roles</button>
+      </div>`,
+  };
+}
+
+// ---------- Modal del Asesino ----------
+
+function maybeOpenAssassinPicker() {
+  const view = currentView;
+  if (!view || view.phase !== 'assassination') return;
+  if (!view.me || view.me.role !== 'ASSASSIN') return;
+  if (revealActive || assassinPickerShown) return;
+  openAssassinPicker();
+}
+
+async function openAssassinPicker() {
+  const view = currentView;
+  if (!view || view.phase !== 'assassination' || !view.me || view.me.role !== 'ASSASSIN') return;
+  assassinPickerShown = true;
+
+  // Los malos ya se revelaron: solo se puede elegir entre los demás
+  const evilIds = new Set((view.revealedEvil || []).map((e) => e.id));
+  const candidates = view.players.filter((p) => !evilIds.has(p.id));
+
+  const buttons = candidates.map((p) => `
+    <button type="button" class="target" data-modal-value="${escapeHtml(p.id)}">
+      <span class="token">${initials(p.name)}</span>
+      <span>${escapeHtml(p.name)}</span>
+    </button>`).join('');
+
+  const choice = await openModal({
+    title: '¿Quién es Merlín?',
+    tone: 'assassin',
+    body: `
+      <p>Los leales ganaron 3 misiones, pero si aciertas quién es <strong>Merlín</strong>, los siervos de Mordred ganan la partida.</p>
+      <p class="hint">Platícalo con tus compañeros antes de elegir.</p>
+      <div class="target-list">${buttons}</div>`,
+    actions: [{ label: 'Pensarlo con mi equipo', value: 'later', kind: 'ink' }],
+  });
+
+  if (!choice || choice === 'later') return;
+  confirmAssassination(choice);
+}
+
+async function confirmAssassination(targetId) {
+  const view = currentView;
+  const target = view && view.players.find((p) => p.id === targetId);
+  if (!target) return;
+
+  const ok = await confirmModal({
+    title: `¿Asesinar a ${escapeHtml(target.name)}?`,
+    message: 'Si es Merlín, ganan los malos. Si no, ganan los leales. No hay vuelta atrás.',
+    confirmLabel: 'Asesinar',
+    cancelLabel: 'Volver a elegir',
+    danger: true,
+  });
+
+  if (ok) sendAction({ type: 'assassinate', targetId });
+  else openAssassinPicker();
+}
 
 // ---------- QR para invitar ----------
 
@@ -751,7 +972,15 @@ async function shareInviteLink() {
     await navigator.clipboard.writeText(qrLink);
     showToast('Link copiado. Pégalo en el chat de tus amigos.');
   } catch {
-    window.prompt('Copia este link:', qrLink);
+    // El navegador no dejó copiar: mostramos el link para copiarlo a mano
+    closeQrDialog();
+    openModal({
+      title: 'Copia este link',
+      body: `<input class="modal-link" readonly value="${escapeHtml(qrLink)}" onfocus="this.select()">`,
+      actions: [{ label: 'Listo', value: 'ok', kind: 'primary' }],
+    });
+    const input = document.querySelector('.modal-link');
+    if (input) input.select();
   }
 }
 
@@ -802,24 +1031,28 @@ app.addEventListener('click', (e) => {
       clearSession();
       renderHome();
       break;
-    case 'leave-room': {
-      const host = currentView && isHostView(currentView);
-      const msg = host
-        ? '¿Salir de la sala? Eres el anfitrión: la partida se acaba para todos.'
-        : '¿Salir de la sala? Podrás volver a entrar con el código.';
-      if (confirm(msg)) leaveRoom();
+    case 'leave-room':
+      askLeaveRoom();
       break;
-    }
     case 'end-game':
-      if (confirm('¿Terminar la partida? Se revelan los roles de todos y pueden jugar otra vez.')) {
-        sendAction({ type: 'end_game' });
-      }
+      confirmModal({
+        title: '¿Terminar la partida?',
+        message: 'Se acaba para todos y se revelan los roles. Después pueden jugar otra vez en la misma sala.',
+        confirmLabel: 'Terminar partida',
+        cancelLabel: 'Seguir jugando',
+        danger: true,
+      }).then((ok) => { if (ok) sendAction({ type: 'end_game' }); });
       break;
     case 'skip-leader':
       sendAction({ type: 'skip_leader' });
       break;
     case 'close-vote':
-      if (confirm('¿Cerrar la votación? Se decide con los votos que ya hay.')) sendAction({ type: 'close_vote' });
+      confirmModal({
+        title: '¿Cerrar la votación?',
+        message: 'Se decide con los votos que ya hay. Si hay empate, el equipo se rechaza.',
+        confirmLabel: 'Cerrar votación',
+        cancelLabel: 'Esperar',
+      }).then((ok) => { if (ok) sendAction({ type: 'close_vote' }); });
       break;
     case 'show-qr':
       if (currentView && currentView.roomCode) openQrDialog(currentView.roomCode);
@@ -846,9 +1079,10 @@ app.addEventListener('click', (e) => {
       sendAction({ type: 'quest_card', success: el.dataset.value === 'success' });
       break;
     case 'assassinate':
-      if (confirm(`¿Asesinar a ${el.dataset.name}? No hay vuelta atrás.`)) {
-        sendAction({ type: 'assassinate', targetId: el.dataset.id });
-      }
+      confirmAssassination(el.dataset.id);
+      break;
+    case 'open-assassin':
+      openAssassinPicker();
       break;
     case 'back-to-lobby':
       sendAction({ type: 'back_to_lobby' });

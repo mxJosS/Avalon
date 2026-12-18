@@ -79,6 +79,46 @@ const lastSeen = new Map();      // id de jugador -> última vez que supimos de 
 let hostTimer = null;
 let lastTick = 0;
 
+// Chat: vive SOLO en la memoria del anfitrión mientras dura la partida.
+// No se guarda en localStorage ni en ningún lado; se borra al empezar
+// una partida nueva y desaparece al cerrar la sala.
+let chatLog = [];
+const lastChatAt = new Map();
+
+function handleChat(playerId, rawText) {
+  const player = findPlayer(gameState, playerId);
+  if (!player) return;
+  const text = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!text) return;
+
+  // Máximo un mensaje cada 0.6 s por jugador
+  const now = Date.now();
+  if (now - (lastChatAt.get(playerId) || 0) < 600) return;
+  lastChatAt.set(playerId, now);
+
+  const message = { id: randomId(8), playerId, name: player.name, text, ts: now };
+  chatLog.push(message);
+  if (chatLog.length > 100) chatLog.shift();
+  sendToEveryone({ type: 'chat', message });
+}
+
+function resetChat() {
+  chatLog = [];
+  sendToEveryone({ type: 'chat_reset' });
+}
+
+// Mensajes que no son la vista del juego (chat): a todos, incluido yo
+function sendToEveryone(msg) {
+  for (const player of gameState.players) {
+    if (player.id === myId) {
+      handleChatEvent(msg);
+    } else {
+      const peerId = playerToPeer.get(player.id);
+      if (peerId) hostConn.sendTo(peerId, msg);
+    }
+  }
+}
+
 // resume: sesión guardada para recuperar una sala después de recargar
 function hostGame(name, resume = null) {
   stopClient();
@@ -88,6 +128,8 @@ function hostGame(name, resume = null) {
   peerToPlayer.clear();
   playerToPeer.clear();
   lastSeen.clear();
+  chatLog = [];
+  handleChatEvent({ type: 'chat_reset' });
   renderHome(resume ? `Recuperando la sala ${resume.code}…` : 'Creando sala…');
 
   hostConn = new HostConnection({
@@ -149,6 +191,10 @@ function handleHostMessage(peerId, msg) {
     hostConn.sendTo(peerId, { type: 'pong' });
     return;
   }
+  if (msg.type === 'chat') {
+    handleChat(playerId, msg.text);
+    return;
+  }
   if (msg.type === 'leave') {
     // Se fue a propósito: en el lobby deja su lugar; en partida queda desconectado
     peerToPlayer.delete(peerId);
@@ -199,6 +245,7 @@ function handleJoin(peerId, msg) {
   player.connected = true;
   lastSeen.set(playerId, Date.now());
   broadcastState();
+  hostConn.sendTo(peerId, { type: 'chat_history', messages: chatLog });
 }
 
 function markSeen(playerId) {
@@ -262,6 +309,7 @@ function processAction(playerId, action) {
     return;
   }
   broadcastState();
+  if (action.type === 'start') resetChat(); // cada partida empieza con el chat vacío
 }
 
 // Manda a cada jugador SU vista personalizada y guarda la partida
@@ -323,6 +371,8 @@ function connectClient() {
         setConnectionBanner(false);
         saveSession({});
         renderView(msg.view);
+      } else if (msg.type === 'chat' || msg.type === 'chat_history' || msg.type === 'chat_reset') {
+        handleChatEvent(msg);
       } else if (msg.type === 'room_closed') {
         showToast('El anfitrión cerró la sala.');
         leaveRoom();
@@ -382,6 +432,21 @@ function startClientHeartbeat() {
     const silent = Date.now() - lastHostMessage > HOST_SILENCE_MS;
     if (silent && document.visibilityState === 'visible') scheduleReconnect();
   }, HEARTBEAT_MS);
+}
+
+// ---------- Mandar un mensaje de chat (lo usa chat.js) ----------
+
+function sendChat(text) {
+  if (mode === 'host') {
+    handleChat(myId, text);
+    return true;
+  }
+  if (clientConn && clientConn.isOpen()) {
+    clientConn.send({ type: 'chat', text });
+    return true;
+  }
+  showToast('Sin conexión. Tu mensaje no se envió.');
+  return false;
 }
 
 // ---------- Mandar acciones (lo usa ui.js) ----------
@@ -455,6 +520,8 @@ function leaveRoom() {
   stopClient();
   stopHost();
   clearSession();
+  chatLog = [];
+  handleChatEvent({ type: 'chat_reset' });
   mode = null;
   myId = null;
   setConnectionBanner(false);
