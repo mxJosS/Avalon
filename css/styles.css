@@ -1,0 +1,168 @@
+/* ============================================================
+   styles.css — Estilo básico. Cámbialo a tu gusto/tema.
+   ============================================================ */
+
+:root {
+  --bg: #14121c;
+  --card: #1f1c2b;
+  --text: #ece8f5;
+  --muted: #9a93ad;
+  --gold: #d9b44a;
+  --good: #3b82c4;
+  --evil: #c4453b;
+  --ok: #3fa564;
+  --radius: 14px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#app {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+h1, h2, h3 { margin: 0 0 8px; }
+h1 { font-size: 2.4rem; color: var(--gold); text-align: center; letter-spacing: 2px; }
+.subtitle { text-align: center; color: var(--muted); margin-top: 0; }
+.muted { color: var(--muted); }
+.status { color: var(--muted); text-align: center; min-height: 1.2em; }
+
+label { display: block; margin: 12px 0 6px; color: var(--muted); }
+label.check { display: flex; gap: 8px; align-items: center; color: var(--text); }
+
+input:not([type="checkbox"]) {
+  width: 100%;
+  margin-top: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #3a3550;
+  background: #15131e;
+  color: var(--text);
+  font-size: 1rem;
+}
+
+button {
+  width: 100%;
+  margin-top: 10px;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: var(--gold);
+  color: #1b1606;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+button.secondary { background: #3a3550; color: var(--text); }
+button.approve { background: var(--ok); color: white; }
+button.reject { background: var(--evil); color: white; }
+
+.row { display: flex; gap: 10px; }
+
+.divider { text-align: center; color: var(--muted); margin: 16px 0 0; }
+
+.room-code {
+  font-size: 3rem;
+  font-weight: 800;
+  letter-spacing: 10px;
+  text-align: center;
+  color: var(--gold);
+}
+
+.player-list { list-style: none; padding: 0; margin: 0; }
+.player-list li { padding: 8px 0; border-bottom: 1px solid #2c2840; }
+.player-list li.offline { opacity: 0.5; }
+.player-list li.good { color: #8cc1f0; }
+.player-list li.evil { color: #f08c84; }
+
+.badge {
+  font-size: 0.75rem;
+  background: #3a3550;
+  border-radius: 6px;
+  padding: 2px 6px;
+  margin-left: 4px;
+}
+
+.role-card.good { border: 2px solid var(--good); }
+.role-card.evil { border: 2px solid var(--evil); }
+.team-label { font-weight: 600; }
+.role-card.good .team-label { color: #8cc1f0; }
+.role-card.evil .team-label { color: #f08c84; }
+
+.quests { display: flex; justify-content: space-between; gap: 6px; }
+.quest {
+  width: 52px; height: 52px;
+  border-radius: 50%;
+  border: 2px solid #3a3550;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  font-weight: 700; font-size: 1.2rem;
+}
+.quest small { font-size: 0.6rem; color: var(--muted); }
+.quest.current { border-color: var(--gold); }
+.quest.success { background: var(--good); border-color: var(--good); }
+.quest.fail { background: var(--evil); border-color: var(--evil); }
+
+.rejections { margin-top: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: #3a3550; display: inline-block; }
+.dot.on { background: var(--evil); }
+
+.pick-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pick-list .pick { margin: 0; background: #3a3550; color: var(--text); }
+.pick-list .pick.selected { background: var(--gold); color: #1b1606; }
+
+.card.good { border: 2px solid var(--good); }
+.card.evil { border: 2px solid var(--evil); }
+.results p { margin: 4px 0; }
+
+.toast {
+  position: fixed;
+  bottom: 20px; left: 50%;
+  transform: translateX(-50%);
+  background: #2c2840;
+  color: var(--text);
+  padding: 12px 18px;
+  border-radius: 10px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  max-width: 90%;
+}
+.toast.hidden { display: none; }
+
+/* Selección de personajes en el lobby */
+.character {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid #2c2840;
+  color: var(--text);
+  cursor: pointer;
+}
+.character input { margin-top: 4px; }
+.character span { display: flex; flex-direction: column; gap: 2px; }
+.character small { color: var(--muted); }
+.character.good strong { color: #8cc1f0; }
+.character.evil strong { color: #f08c84; }
+.slots { font-weight: 600; margin-bottom: 0; }
+.good-text { color: #8cc1f0; }
+.evil-text { color: #f08c84; }
+.warning { color: #f0b84a; font-weight: 600; }
