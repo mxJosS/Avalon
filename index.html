@@ -18,6 +18,13 @@
   <link rel="preload" as="image" href="assets/logo.webp" type="image/webp">
 </head>
 <body data-screen="home">
+  <!-- Aviso cuando se pierde la conexión con la sala -->
+  <div id="conn-banner" class="conn-banner" role="status" aria-live="polite" hidden>
+    <span class="conn-dot" aria-hidden="true"></span>
+    <span id="conn-text">Reconectando…</span>
+    <button type="button" data-conn="leave">Salir</button>
+  </div>
+
   <!-- Todo el juego se dibuja dentro de #app desde ui.js -->
   <main id="app"></main>
 
@@ -30,17 +37,6 @@
     <p class="qr-help">Que escaneen el código con la cámara del celular.</p>
     <div id="qr-box" class="qr-box"></div>
     <p class="qr-code-label">Código de sala <strong id="qr-room-code"></strong></p>
-    <p id="qr-warning" class="qr-warning" hidden></p>
-
-    <!-- Solo aparece en localhost: la IP de tu compu en el Wi-Fi para que el QR abra en otros celulares -->
-    <form id="qr-local" class="qr-local" hidden>
-      <label for="qr-ip">IP de tu compu en el Wi-Fi</label>
-      <div class="qr-local-row">
-        <input id="qr-ip" inputmode="decimal" placeholder="192.168.1.50" autocomplete="off">
-        <button class="btn ink" type="submit">Usar</button>
-      </div>
-      <small>En la terminal escribe <code>hostname -I</code> y usa el primer número.</small>
-    </form>
     <div class="qr-actions">
       <button class="btn primary" data-qr="share">Copiar link</button>
       <button class="btn ink" data-qr="close">Cerrar</button>

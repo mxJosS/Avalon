@@ -73,6 +73,24 @@ function roleThumb(roleId, size = 'md') {
   </span>`;
 }
 
+function isHostView(view) {
+  return view.myId === view.hostId;
+}
+
+// Barra de arriba que dice "Reconectando…"
+const connBanner = document.getElementById('conn-banner');
+
+function setConnectionBanner(show, text = 'Reconectando…') {
+  connBanner.hidden = !show;
+  document.getElementById('conn-text').textContent = text;
+}
+
+connBanner.addEventListener('click', (e) => {
+  if (e.target.closest('[data-conn="leave"]') && confirm('¿Salir de la sala? Podrás volver a entrar con el código.')) {
+    leaveRoom();
+  }
+});
+
 function showToast(message) {
   toastEl.textContent = message;
   toastEl.classList.remove('hidden');
@@ -103,6 +121,17 @@ function renderHome(status = '') {
 
   const invited = invitedRoomCode();
   if (!status && invited) status = `Te invitaron a la sala ${invited}. Escribe tu nombre y toca Unirme.`;
+
+  // ¿Hay una partida guardada? (se cerró la pestaña o se recargó la página)
+  const saved = status ? null : loadSession(); // loadSession viene de main.js
+  const resumeBlock = saved && (!invited || invited === saved.code)
+    ? `<div class="resume">
+         <p>Tienes una partida en la sala <strong>${escapeHtml(saved.code)}</strong>${saved.role === 'host' ? ' (eres el anfitrión)' : ''}.</p>
+         <button class="btn primary" data-action="resume-session">Volver a la partida</button>
+         <button class="link-btn" data-action="forget-session">Empezar de cero</button>
+       </div>`
+    : '';
+
   app.innerHTML = `
     <section class="home">
       <header class="home-brand">
@@ -112,6 +141,7 @@ function renderHome(status = '') {
       </header>
 
       <div class="home-form">
+        ${resumeBlock}
         <label for="name-input">Tu nombre</label>
         <input id="name-input" maxlength="20" placeholder="Como te conocen tus amigos" autocomplete="nickname"
                value="${escapeHtml(loadSavedName())}">
@@ -142,9 +172,11 @@ function renderView(view) {
 
   preloadGameImages(); // ya estamos en una sala: bajamos las imágenes mientras esperan
 
+  const leave = '<button class="link-btn leave" data-action="leave-room">Salir de la sala</button>';
+
   if (view.phase === 'lobby') {
     roleVisible = false;
-    app.innerHTML = renderLobby(view);
+    app.innerHTML = renderLobby(view) + leave;
     return;
   }
 
@@ -154,7 +186,8 @@ function renderView(view) {
     renderRoleCard(view) +
     renderTable(view, renderTableCenter(view)) +
     `<section class="panel">${renderPhase(view)}</section>` +
-    renderLastResults(view);
+    renderLastResults(view) +
+    leave;
 }
 
 // ---------- La mesa redonda ----------
@@ -401,6 +434,15 @@ function renderTeamBuilding(view) {
     : '';
 
   if (view.leaderId !== view.myId) {
+    const leader = view.players.find((p) => p.id === view.leaderId);
+    if (leader && !leader.connected) {
+      return `
+        <h2>${nameOf(view, view.leaderId)} se desconectó</h2>
+        <p>Le toca armar el equipo. Esperemos a que regrese a la pestaña.</p>
+        ${isHostView(view)
+          ? '<button class="btn ghost" data-action="skip-leader">Pasar el turno al siguiente</button>'
+          : '<p class="hint">Si no vuelve, el anfitrión puede pasar el turno.</p>'}`;
+    }
     return `
       <h2>${nameOf(view, view.leaderId)} arma el equipo</h2>
       <p>Está eligiendo a ${size} jugadores para la misión ${view.questIndex + 1}. Opina en voz alta.</p>
@@ -418,17 +460,32 @@ function renderTeamBuilding(view) {
 
 function renderTeamVote(view) {
   const voted = view.votedIds.includes(view.myId);
+  const pending = view.players.filter((p) => !view.votedIds.includes(p.id));
+  const offline = pending.filter((p) => !p.connected);
+
   const actions = voted
-    ? `<p class="hint">Ya votaste. Faltan ${view.players.length - view.votedIds.length}.</p>`
+    ? `<p class="hint">Ya votaste. Faltan ${pending.length}.</p>`
     : `<div class="row">
          <button class="btn approve" data-action="vote" data-value="yes">Aprobar</button>
          <button class="btn reject" data-action="vote" data-value="no">Rechazar</button>
        </div>`;
 
+  let offlineNote = '';
+  if (offline.length) {
+    const names = offline.map((p) => escapeHtml(p.name)).join(', ');
+    const onlyOfflineLeft = pending.every((p) => !p.connected);
+    offlineNote = `<p class="hint">Sin conexión: ${names}.</p>`;
+    if (onlyOfflineLeft && view.votedIds.length && isHostView(view)) {
+      offlineNote += '<button class="btn ghost" data-action="close-vote">Cerrar la votación con los votos que hay</button>';
+    }
+  }
+
   return `
     <h2>¿Va este equipo?</h2>
     <p>${nameOf(view, view.leaderId)} propone a <strong>${teamNames(view)}</strong>.</p>
-    ${actions}`;
+    <p class="hint">Se decide en cuanto ${view.votesNeeded} de ${view.players.length} voten igual.</p>
+    ${actions}
+    ${offlineNote}`;
 }
 
 function renderQuest(view) {
@@ -436,13 +493,20 @@ function renderQuest(view) {
   const played = view.playedIds.includes(view.myId);
   const left = view.proposedTeam.length - view.playedIds.length;
 
+  const offline = view.players.filter((p) =>
+    view.proposedTeam.includes(p.id) && !view.playedIds.includes(p.id) && !p.connected);
+  const offlineNote = offline.length
+    ? `<p class="hint">Esperando a ${offline.map((p) => escapeHtml(p.name)).join(', ')}, que se desconectó. Avísenle que regrese a la pestaña.</p>`
+    : '';
+
   if (!inTeam) {
     return `
       <h2>El equipo está en la misión</h2>
-      <p><strong>${teamNames(view)}</strong> eligen su carta en secreto. Faltan ${left}.</p>`;
+      <p><strong>${teamNames(view)}</strong> eligen su carta en secreto. Faltan ${left}.</p>
+      ${offlineNote}`;
   }
   if (played) {
-    return `<h2>Carta entregada</h2><p class="hint">Esperando al resto del equipo. Faltan ${left}.</p>`;
+    return `<h2>Carta entregada</h2><p class="hint">Esperando al resto del equipo. Faltan ${left}.</p>${offlineNote}`;
   }
 
   // Se muestran los dos botones a todos para que nadie se delate
@@ -495,9 +559,11 @@ function renderLastResults(view) {
   if (view.lastVote) {
     const yes = Object.keys(view.lastVote.votes).filter((id) => view.lastVote.votes[id]).map((id) => nameOf(view, id));
     const no = Object.keys(view.lastVote.votes).filter((id) => !view.lastVote.votes[id]).map((id) => nameOf(view, id));
+    const missing = view.players.filter((p) => !(p.id in view.lastVote.votes)).map((p) => escapeHtml(p.name));
     html += `
       <p><strong>Última votación: ${view.lastVote.approved ? 'aprobada' : 'rechazada'}.</strong><br>
-        A favor: ${yes.join(', ') || 'nadie'}. En contra: ${no.join(', ') || 'nadie'}.</p>`;
+        A favor: ${yes.join(', ') || 'nadie'}. En contra: ${no.join(', ') || 'nadie'}.
+        ${missing.length ? `No alcanzaron a votar: ${missing.join(', ')}.` : ''}</p>`;
   }
   if (view.lastQuest) {
     html += `
@@ -513,39 +579,12 @@ function renderLastResults(view) {
 const qrDialog = document.getElementById('qr-dialog');
 let qrLink = '';
 
-let qrRoomCode = '';
-
-// ¿Abriste el juego como localhost? Ese link no sirve en otros celulares.
-function isLocalhost() {
-  return ['localhost', '127.0.0.1', '[::1]', ''].includes(location.hostname) || location.protocol === 'file:';
-}
-
-// ¿Es una IP de red local (Wi-Fi de tu casa)?
-function isLanAddress(host) {
-  return /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
-}
-
-function loadSavedLanIp() {
-  try { return localStorage.getItem('avalon-lan-ip') || ''; } catch { return ''; }
-}
-
-function saveLanIp(ip) {
-  try { localStorage.setItem('avalon-lan-ip', ip); } catch { /* no pasa nada */ }
-}
-
 // Link que abre el juego con el código ya escrito: …/index.html?sala=ABCD
-// En localhost usamos la IP que escribiste, con el mismo puerto (ej. 5500).
 function inviteLink(code) {
-  let origin = location.origin;
-  const lanIp = loadSavedLanIp();
-  if (isLocalhost() && lanIp) {
-    origin = `http://${lanIp}${location.port ? ':' + location.port : ''}`;
-  }
-  return `${origin}${location.pathname}?sala=${encodeURIComponent(code)}`;
+  return `${location.origin}${location.pathname}?sala=${encodeURIComponent(code)}`;
 }
 
 function openQrDialog(code) {
-  qrRoomCode = code;
   qrLink = inviteLink(code);
   document.getElementById('qr-room-code').textContent = code;
 
@@ -559,30 +598,6 @@ function openQrDialog(code) {
   } else {
     box.innerHTML = '<p class="qr-help">No se pudo cargar el generador de QR. Revisa tu conexión y comparte el link.</p>';
   }
-
-  // Avisos según desde dónde abriste el juego
-  const warning = document.getElementById('qr-warning');
-  const localForm = document.getElementById('qr-local');
-  const local = isLocalhost();
-  const lanIp = loadSavedLanIp();
-
-  localForm.hidden = !local;
-  if (local) document.getElementById('qr-ip').value = lanIp;
-
-  let message = '';
-  let tone = 'warn';
-  if (local && !lanIp) {
-    message = 'Así como está, este QR apunta a "localhost" y no abrirá en otros celulares. Escribe abajo la IP de tu compu.';
-  } else if (local && lanIp) {
-    message = `El QR abre ${lanIp}. Los celulares deben estar en el mismo Wi-Fi que tu compu.`;
-    tone = 'info';
-  } else if (isLanAddress(location.hostname)) {
-    message = 'Los celulares deben estar en el mismo Wi-Fi que tu compu.';
-    tone = 'info';
-  }
-  warning.hidden = !message;
-  warning.textContent = message;
-  warning.dataset.tone = tone;
 
   // En celulares con "Compartir" (WhatsApp, etc.) usamos eso; si no, copiar
   qrDialog.querySelector('[data-qr="share"]').textContent = navigator.share ? 'Compartir link' : 'Copiar link';
@@ -608,18 +623,6 @@ async function shareInviteLink() {
     window.prompt('Copia este link:', qrLink);
   }
 }
-
-// Guardar la IP escrita y volver a dibujar el QR con ella
-document.getElementById('qr-local').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const ip = document.getElementById('qr-ip').value.trim();
-  if (ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
-    showToast('Escribe la IP con este formato: 192.168.1.50');
-    return;
-  }
-  saveLanIp(ip);
-  openQrDialog(qrRoomCode);
-});
 
 qrDialog.addEventListener('click', (e) => {
   if (e.target === qrDialog) { closeQrDialog(); return; } // clic fuera de la ventana
@@ -659,6 +662,27 @@ app.addEventListener('click', (e) => {
     case 'toggle-role':
       roleVisible = !roleVisible;
       renderView(currentView);
+      break;
+    case 'resume-session':
+      resumeSession();
+      break;
+    case 'forget-session':
+      clearSession();
+      renderHome();
+      break;
+    case 'leave-room': {
+      const host = currentView && isHostView(currentView);
+      const msg = host
+        ? '¿Salir de la sala? Eres el anfitrión: la partida se acaba para todos.'
+        : '¿Salir de la sala? Podrás volver a entrar con el código.';
+      if (confirm(msg)) leaveRoom();
+      break;
+    }
+    case 'skip-leader':
+      sendAction({ type: 'skip_leader' });
+      break;
+    case 'close-vote':
+      if (confirm('¿Cerrar la votación? Se decide con los votos que ya hay.')) sendAction({ type: 'close_vote' });
       break;
     case 'show-qr':
       if (currentView && currentView.roomCode) openQrDialog(currentView.roomCode);

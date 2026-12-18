@@ -1,68 +1,262 @@
 // ============================================================
 // main.js — Une la lógica (game.js), la red (network.js) y la UI (ui.js).
+//
+// Reconexión: en el celular, al cambiar de app la pestaña se "duerme" y se
+// corta la conexión. Para que nadie pierda su lugar:
+//   - Cada navegador tiene una ficha secreta (token) guardada en localStorage.
+//     Al volver a entrar con esa ficha, el anfitrión le devuelve su mismo
+//     asiento y su mismo rol.
+//   - Los jugadores mandan 'ping' cada 4 s. Si dejan de oír al anfitrión,
+//     se reconectan solos. Si el anfitrión deja de oír a alguien, lo marca
+//     como desconectado (sin sacarlo de la partida).
+//   - El anfitrión guarda la partida en localStorage. Si recarga la página,
+//     puede recuperar la misma sala con el mismo código.
 // ============================================================
 
+const SESSION_KEY = 'avalon-session';
+const SESSION_MAX_AGE = 6 * 60 * 60 * 1000; // 6 horas
+const HEARTBEAT_MS = 4000;
+const HOST_SILENCE_MS = 12000;   // el jugador no oye al anfitrión en 12 s -> reconecta
+const PLAYER_SILENCE_MS = 15000; // el anfitrión no oye a un jugador en 15 s -> desconectado
+
 let mode = null;       // 'host' | 'client'
-let myId = null;       // mi id de PeerJS
+let myId = null;       // mi id de jugador
 let roomCode = null;
 let gameState = null;  // ¡SOLO existe en el navegador del anfitrión!
 let hostConn = null;
 let clientConn = null;
+let session = null;    // { role, code, name, ... } guardado en localStorage
 
-// ---------- Anfitrión ----------
+// ---------- Utilidades ----------
 
-function hostGame(name) {
+function randomId(length) {
+  const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+// Ficha secreta de este navegador (no se le muestra a nadie)
+function getPlayerToken() {
+  try {
+    let token = localStorage.getItem('avalon-token');
+    if (!token) {
+      token = randomId(24);
+      localStorage.setItem('avalon-token', token);
+    }
+    return token;
+  } catch {
+    if (!getPlayerToken.memory) getPlayerToken.memory = randomId(24);
+    return getPlayerToken.memory;
+  }
+}
+
+function saveSession(data) {
+  session = { ...session, ...data, ts: Date.now() };
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch { /* sin espacio: no pasa nada */ }
+}
+
+function loadSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
+    if (saved && saved.code && Date.now() - saved.ts < SESSION_MAX_AGE) return saved;
+  } catch { /* nada guardado */ }
+  return null;
+}
+
+function clearSession() {
+  session = null;
+  try { localStorage.removeItem(SESSION_KEY); } catch { /* nada */ }
+}
+
+// ============================================================
+// ANFITRIÓN
+// ============================================================
+
+const tokenToPlayer = new Map(); // ficha secreta -> id de jugador
+const peerToPlayer = new Map();  // conexión -> id de jugador
+const playerToPeer = new Map();  // id de jugador -> conexión
+const lastSeen = new Map();      // id de jugador -> última vez que supimos de él
+let hostTimer = null;
+let lastTick = 0;
+
+// resume: sesión guardada para recuperar una sala después de recargar
+function hostGame(name, resume = null) {
+  stopClient();
   mode = 'host';
-  renderHome('Creando sala...');
+  session = null;
+  tokenToPlayer.clear();
+  peerToPlayer.clear();
+  playerToPeer.clear();
+  lastSeen.clear();
+  renderHome(resume ? `Recuperando la sala ${resume.code}…` : 'Creando sala…');
 
   hostConn = new HostConnection({
-    onReady(code, peerId) {
+    onReady(code) {
       roomCode = code;
-      myId = peerId;
-      gameState = createGame(myId);
-      addPlayer(gameState, myId, name);
+
+      if (resume) {
+        gameState = resume.state;
+        myId = gameState.hostId;
+        for (const [token, playerId] of resume.tokens) tokenToPlayer.set(token, playerId);
+        // Todos menos yo aparecen desconectados hasta que vuelvan a entrar
+        if (gameState.phase === 'lobby') {
+          gameState.players = gameState.players.filter((p) => p.id === myId);
+        } else {
+          for (const p of gameState.players) if (p.id !== myId) p.connected = false;
+        }
+      } else {
+        myId = 'host-' + randomId(6);
+        gameState = createGame(myId);
+        addPlayer(gameState, myId, name);
+      }
+
+      tokenToPlayer.set(getPlayerToken(), myId);
+      saveSession({ role: 'host', code, name });
+      startHostHeartbeat();
       broadcastState();
     },
-    onMessage(fromId, msg) {
-      processAction(fromId, msg);
-    },
-    onPlayerLeft(id) {
-      if (!gameState) return;
-      removePlayer(gameState, id);
-      broadcastState();
+    onMessage: handleHostMessage,
+    onPeerLeft: handlePeerLeft,
+    onRetrying(attempt) {
+      renderHome(`Recuperando la sala ${resume.code}… (intento ${attempt})`);
     },
     onError(err) {
+      if (err.type === 'unavailable-id' && resume) {
+        showToast('No se pudo recuperar la sala. Crea una nueva.');
+        clearSession();
+        renderHome();
+        return;
+      }
       showToast('Error de conexión: ' + err.type);
     },
   });
 
-  hostConn.start();
+  hostConn.start(resume ? resume.code : null);
+}
 
-  // Aviso si el anfitrión intenta cerrar la pestaña (se acabaría la partida)
-  window.addEventListener('beforeunload', (e) => {
-    if (gameState && gameState.players.length > 1) {
-      e.preventDefault();
-      e.returnValue = '';
+function handleHostMessage(peerId, msg) {
+  if (!gameState || !msg || typeof msg !== 'object') return;
+  if (msg.type === 'join') {
+    handleJoin(peerId, msg);
+    return;
+  }
+
+  const playerId = peerToPlayer.get(peerId);
+  if (!playerId) return;
+  markSeen(playerId);
+
+  if (msg.type === 'ping') {
+    hostConn.sendTo(peerId, { type: 'pong' });
+    return;
+  }
+  processAction(playerId, msg);
+}
+
+// Alguien entra (o regresa) a la sala
+function handleJoin(peerId, msg) {
+  const token = typeof msg.token === 'string' ? msg.token.slice(0, 64) : '';
+  if (!token) {
+    hostConn.sendTo(peerId, { type: 'error', error: 'No se pudo identificar tu navegador.' });
+    return;
+  }
+
+  let playerId = tokenToPlayer.get(token);
+  if (playerId === myId) {
+    hostConn.sendTo(peerId, { type: 'error', error: 'Ya estás en esta sala en otra pestaña.' });
+    return;
+  }
+
+  let player = playerId ? findPlayer(gameState, playerId) : null;
+  if (!player) {
+    // Jugador nuevo (o alguien que salió del lobby y regresa)
+    playerId = playerId || 'p-' + randomId(8);
+    const result = addPlayer(gameState, playerId, msg.name);
+    if (!result.ok) {
+      hostConn.sendTo(peerId, { type: 'error', error: result.error });
+      return;
     }
-  });
+    tokenToPlayer.set(token, playerId);
+    player = findPlayer(gameState, playerId);
+  }
+
+  // Si todavía tenía una conexión vieja abierta, la soltamos
+  const oldPeer = playerToPeer.get(playerId);
+  if (oldPeer && oldPeer !== peerId) {
+    peerToPlayer.delete(oldPeer);
+    hostConn.closePeer(oldPeer);
+  }
+
+  peerToPlayer.set(peerId, playerId);
+  playerToPeer.set(playerId, peerId);
+  player.connected = true;
+  lastSeen.set(playerId, Date.now());
+  broadcastState();
+}
+
+function markSeen(playerId) {
+  lastSeen.set(playerId, Date.now());
+  const player = findPlayer(gameState, playerId);
+  if (player && !player.connected) {
+    player.connected = true;
+    broadcastState();
+  }
+}
+
+function handlePeerLeft(peerId) {
+  const playerId = peerToPlayer.get(peerId);
+  peerToPlayer.delete(peerId);
+  if (!playerId || playerToPeer.get(playerId) !== peerId) return;
+  playerToPeer.delete(playerId);
+  playerGone(playerId);
+}
+
+// En el lobby se va de la mesa; a mitad de partida solo queda "desconectado"
+function playerGone(playerId) {
+  if (!gameState) return;
+  removePlayer(gameState, playerId);
+  broadcastState();
+}
+
+// Revisa cada 4 s quién dejó de mandar señales
+function startHostHeartbeat() {
+  clearInterval(hostTimer);
+  lastTick = Date.now();
+  hostTimer = setInterval(() => {
+    const now = Date.now();
+    const wasAsleep = now - lastTick > HEARTBEAT_MS * 3;
+    lastTick = now;
+
+    // Si MI pestaña estuvo dormida, no es culpa de los demás: les damos chance
+    if (wasAsleep) {
+      for (const id of lastSeen.keys()) lastSeen.set(id, now);
+      return;
+    }
+
+    for (const p of [...gameState.players]) {
+      if (p.id === myId || !p.connected) continue;
+      if (now - (lastSeen.get(p.id) || 0) < PLAYER_SILENCE_MS) continue;
+      const peerId = playerToPeer.get(p.id);
+      if (peerId) {
+        peerToPlayer.delete(peerId);
+        playerToPeer.delete(p.id);
+        hostConn.closePeer(peerId);
+      }
+      playerGone(p.id);
+    }
+  }, HEARTBEAT_MS);
 }
 
 // Toda acción (mía o de otro jugador) pasa por aquí
-function processAction(fromId, action) {
-  if (!gameState || !action || typeof action !== 'object') return;
-
-  const result = action.type === 'join'
-    ? addPlayer(gameState, fromId, action.name)
-    : handleAction(gameState, fromId, action);
-
+function processAction(playerId, action) {
+  const result = handleAction(gameState, playerId, action);
   if (!result.ok) {
-    sendError(fromId, result.error);
+    sendError(playerId, result.error);
     return;
   }
   broadcastState();
 }
 
-// Manda a cada jugador SU vista personalizada
+// Manda a cada jugador SU vista personalizada y guarda la partida
 function broadcastState() {
   for (const player of gameState.players) {
     const view = getPlayerView(gameState, player.id);
@@ -70,62 +264,189 @@ function broadcastState() {
     if (player.id === myId) {
       renderView(view); // el anfitrión se dibuja a sí mismo directo
     } else {
-      hostConn.sendTo(player.id, { type: 'state', view });
+      const peerId = playerToPeer.get(player.id);
+      if (peerId) hostConn.sendTo(peerId, { type: 'state', view });
     }
   }
+  saveSession({ role: 'host', code: roomCode, state: gameState, tokens: [...tokenToPlayer] });
 }
 
-function sendError(toId, error) {
-  if (toId === myId) showToast(error);
-  else hostConn.sendTo(toId, { type: 'error', error });
+function sendError(playerId, error) {
+  if (playerId === myId) {
+    showToast(error);
+    return;
+  }
+  const peerId = playerToPeer.get(playerId);
+  if (peerId) hostConn.sendTo(peerId, { type: 'error', error });
 }
 
-// ---------- Jugador ----------
+// ============================================================
+// JUGADOR
+// ============================================================
+
+let reconnectTimer = null;
+let reconnectAttempts = 0;
+let lastHostMessage = 0;
+let clientTimer = null;
 
 function joinGame(code, name) {
+  stopHost();
   mode = 'client';
-  renderHome(`Conectando a la sala ${code}...`);
+  session = null;
+  saveSession({ role: 'client', code, name });
+  reconnectAttempts = 0;
+  renderHome(`Conectando a la sala ${code}…`);
+  connectClient();
+  startClientHeartbeat();
+}
+
+function connectClient() {
+  if (clientConn) clientConn.close();
+  lastHostMessage = Date.now();
 
   clientConn = new ClientConnection({
-    onOpen(peerId) {
-      myId = peerId;
-      clientConn.send({ type: 'join', name });
+    onOpen() {
+      clientConn.send({ type: 'join', name: session.name, token: getPlayerToken() });
     },
     onMessage(msg) {
+      lastHostMessage = Date.now();
       if (msg.type === 'state') {
+        reconnectAttempts = 0;
+        setConnectionBanner(false);
+        saveSession({});
         renderView(msg.view);
       } else if (msg.type === 'error') {
         showToast(msg.error);
         // Si me rechazaron al entrar (nombre repetido, sala llena...), vuelvo al inicio
-        if (!currentView) {
-          clientConn.close();
-          renderHome();
-        }
+        if (!currentView) leaveRoom();
       }
     },
     onClose() {
-      showToast('Se perdió la conexión con el anfitrión.');
-      renderHome();
+      scheduleReconnect();
     },
     onError(err) {
-      if (err.type === 'peer-unavailable') {
-        showToast('No existe una sala con ese código.');
-        clientConn.close();
-        renderHome();
-      } else {
-        showToast('Error de conexión: ' + err.type);
+      if (err.type === 'peer-unavailable' && !currentView && reconnectAttempts >= 1) {
+        showToast('No encontramos una sala con ese código.');
+        leaveRoom();
+        return;
       }
+      scheduleReconnect();
     },
   });
 
-  clientConn.join(code);
+  clientConn.join(session.code);
+}
+
+function scheduleReconnect() {
+  if (mode !== 'client' || !session || reconnectTimer) return;
+  reconnectAttempts++;
+
+  // Nunca logramos entrar: probablemente el código está mal o la red lo bloquea
+  if (!currentView && reconnectAttempts > 4) {
+    showToast('No se pudo conectar con la sala. Revisa el código o prueben con datos móviles.');
+    leaveRoom();
+    return;
+  }
+
+  if (currentView) setConnectionBanner(true, 'Se perdió la conexión. Reconectando…');
+  const delay = Math.min(1000 * reconnectAttempts, 5000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectClient();
+  }, delay);
+}
+
+function reconnectNow() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (currentView) setConnectionBanner(true, 'Reconectando…');
+  connectClient();
+}
+
+function startClientHeartbeat() {
+  clearInterval(clientTimer);
+  clientTimer = setInterval(() => {
+    if (mode !== 'client' || !clientConn) return;
+    if (clientConn.isOpen()) clientConn.send({ type: 'ping' });
+    const silent = Date.now() - lastHostMessage > HOST_SILENCE_MS;
+    if (silent && document.visibilityState === 'visible') scheduleReconnect();
+  }, HEARTBEAT_MS);
 }
 
 // ---------- Mandar acciones (lo usa ui.js) ----------
 
 function sendAction(action) {
-  if (mode === 'host') processAction(myId, action);
-  else if (clientConn) clientConn.send(action);
+  if (mode === 'host') {
+    processAction(myId, action);
+  } else if (clientConn && clientConn.isOpen()) {
+    clientConn.send(action);
+  } else {
+    showToast('Sin conexión. Espera a que se reconecte e inténtalo otra vez.');
+    reconnectNow();
+  }
+}
+
+// ============================================================
+// Regresar a la pestaña / salir
+// ============================================================
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+
+  if (mode === 'host' && hostConn) hostConn.ensureOnline();
+
+  if (mode === 'client' && session) {
+    if (!clientConn || !clientConn.isOpen()) {
+      reconnectNow();
+      return;
+    }
+    // La conexión "parece" abierta: preguntamos y si no contesta en 3 s, reconectamos
+    const before = lastHostMessage;
+    clientConn.send({ type: 'ping' });
+    setTimeout(() => {
+      if (mode === 'client' && lastHostMessage === before) reconnectNow();
+    }, 3000);
+  }
+});
+
+function stopClient() {
+  clearInterval(clientTimer);
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (clientConn) clientConn.close();
+  clientConn = null;
+}
+
+function stopHost() {
+  clearInterval(hostTimer);
+  if (hostConn && hostConn.peer && !hostConn.peer.destroyed) hostConn.peer.destroy();
+  hostConn = null;
+  gameState = null;
+}
+
+// Salir de la sala a propósito (o cuando no se pudo entrar)
+function leaveRoom() {
+  stopClient();
+  stopHost();
+  clearSession();
+  mode = null;
+  myId = null;
+  setConnectionBanner(false);
+  renderHome();
+}
+
+// Volver a la partida guardada (botón de la pantalla de inicio)
+function resumeSession() {
+  const saved = loadSession();
+  if (!saved) {
+    renderHome();
+    return;
+  }
+  if (saved.role === 'host' && saved.state) {
+    hostGame(saved.name, saved);
+  } else {
+    joinGame(saved.code, saved.name);
+  }
 }
 
 // ---------- Arranque ----------

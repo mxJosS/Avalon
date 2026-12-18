@@ -193,6 +193,26 @@ function handleAction(state, playerId, action) {
       backToLobby(state);
       return okResult();
 
+    // --- Botones de emergencia del anfitrión cuando alguien se desconecta ---
+
+    case 'skip_leader': {
+      if (!isHost) return errorResult('Solo el anfitrión puede pasar el turno.');
+      if (state.phase !== 'team_building') return errorResult('No es momento de elegir equipo.');
+      if (currentLeader(state).connected) return errorResult('El líder sigue conectado.');
+      nextLeader(state); // no cuenta como rechazo
+      return okResult();
+    }
+
+    case 'close_vote': {
+      if (!isHost) return errorResult('Solo el anfitrión puede cerrar la votación.');
+      if (state.phase !== 'team_vote') return errorResult('No hay votación abierta.');
+      const waitingOnline = state.players.some((p) => !(p.id in state.votes) && p.connected);
+      if (waitingOnline) return errorResult('Todavía falta que voten jugadores conectados.');
+      if (Object.keys(state.votes).length === 0) return errorResult('Nadie ha votado todavía.');
+      closeVoteWithCurrentVotes(state);
+      return okResult();
+    }
+
     default:
       return errorResult('Acción desconocida.');
   }
@@ -219,14 +239,36 @@ function castVote(state, player, approve) {
   if (player.id in state.votes) return errorResult('Ya votaste.');
 
   state.votes[player.id] = !!approve;
-  if (Object.keys(state.votes).length === state.players.length) resolveVote(state);
+  checkVoteMajority(state);
   return okResult();
 }
 
-function resolveVote(state) {
-  const approvals = Object.values(state.votes).filter((v) => v).length;
-  const approved = approvals > state.players.length / 2; // empate = rechazado
+// Votos que hacen falta para aprobar: más de la mitad de la mesa (con 4 son 3, con 5 son 3)
+function votesNeeded(state) {
+  return Math.floor(state.players.length / 2) + 1;
+}
 
+// La votación se decide en cuanto ya no puede cambiar:
+//  - si los "Aprobar" ya son mayoría -> el equipo va a la misión
+//  - si aunque los que faltan aprueben no se llega a la mayoría -> rechazado
+function checkVoteMajority(state) {
+  const needed = votesNeeded(state);
+  const yes = Object.values(state.votes).filter((v) => v).length;
+  const missing = state.players.length - Object.keys(state.votes).length;
+
+  if (yes >= needed) resolveVote(state, true);
+  else if (yes + missing < needed) resolveVote(state, false);
+}
+
+// Para cuando alguien se desconectó y no regresa: se decide con los votos
+// que ya hay (más Aprobar que Rechazar = pasa). Solo lo puede hacer el anfitrión.
+function closeVoteWithCurrentVotes(state) {
+  const yes = Object.values(state.votes).filter((v) => v).length;
+  const no = Object.keys(state.votes).length - yes;
+  resolveVote(state, yes > no);
+}
+
+function resolveVote(state, approved) {
   state.lastVote = { team: [...state.proposedTeam], votes: { ...state.votes }, approved };
 
   if (approved) {
@@ -362,6 +404,7 @@ function getPlayerView(state, playerId) {
     questIndex: state.questIndex,
     questSizes: sizes,
     failsRequired: sizes ? sizes.map((_, i) => failsRequired(n, i)) : null,
+    votesNeeded: votesNeeded(state),
     questResults: state.questResults.map((r) => ({ success: r.success, fails: r.fails })),
     rejections: state.rejections,
     proposedTeam: [...state.proposedTeam],

@@ -582,29 +582,67 @@ button.seat:focus-visible .token { outline: 2px solid var(--gilt); outline-offse
   margin-right: -0.12em;
   color: var(--ink);
 }
-.qr-warning {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgba(155, 48, 48, 0.12);
-  color: var(--oxblood);
-  font-size: 14px;
-  font-weight: 500;
-  text-align: left;
-}
-.qr-warning[data-tone="info"] { background: rgba(79, 124, 184, 0.14); color: #2E5A92; }
 .qr-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 
-.qr-local { margin-top: 12px; text-align: left; }
-.qr-local label { color: #5A4C3C; margin-bottom: 4px; }
-.qr-local-row { display: flex; gap: 8px; }
-.qr-local-row input {
-  flex: 1;
-  background: #fff;
-  color: var(--ink);
-  border-color: rgba(43, 33, 24, 0.3);
+
+/* ---------- Reconexión ---------- */
+
+.conn-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  background: var(--oxblood);
+  color: #fff;
+  font-weight: 500;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
-.qr-local-row input:focus { border-color: var(--gilt); }
-.qr-local-row .btn { width: auto; }
-.qr-local small { display: block; margin-top: 4px; color: #5A4C3C; font-size: 13px; }
-.qr-local code { background: rgba(43, 33, 24, 0.08); padding: 0 4px; border-radius: 3px; }
+.conn-banner[hidden] { display: none; }
+.conn-banner span:nth-child(2) { flex: 1; }
+.conn-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+@keyframes pulse { from { opacity: 0.3; } to { opacity: 1; } }
+.conn-banner button {
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  font: 700 14px var(--body);
+  cursor: pointer;
+}
+
+.resume {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 14px;
+  border: 1px solid var(--gilt);
+  border-radius: 8px;
+  background: rgba(17, 24, 51, 0.8);
+}
+
+.link-btn {
+  align-self: center;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  color: var(--mist);
+  font: 500 15px var(--body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.link-btn:hover { color: var(--vellum); }
+.link-btn.leave { margin-top: 8px; }
