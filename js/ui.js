@@ -37,11 +37,31 @@ function initials(name) {
 
 // Imagen opcional: si el archivo no existe, desaparece y queda el respaldo
 function optionalImg(src, alt = '', className = '') {
-  return `<img class="${className}" src="${src}" alt="${escapeHtml(alt)}" onerror="this.remove()">`;
+  return `<img class="${className}" src="${src}" alt="${escapeHtml(alt)}" decoding="async" onerror="this.remove()">`;
 }
 
+// Retrato grande (carta de rol) y miniatura cuadrada de la cara (mesa, lobby, final)
 function roleImage(roleId) {
-  return `assets/roles/${roleId.toLowerCase()}.png`;
+  return `assets/roles/${roleId.toLowerCase()}.webp`;
+}
+
+function roleThumbImage(roleId) {
+  return `assets/roles/thumbs/${roleId.toLowerCase()}.webp`;
+}
+
+// Descarga todas las imágenes del juego en segundo plano (una sola vez),
+// para que la carta de rol y los sellos aparezcan al instante después.
+let imagesPreloaded = false;
+function preloadGameImages() {
+  if (imagesPreloaded) return;
+  imagesPreloaded = true;
+  const files = ['assets/card-back.webp', 'assets/table.webp', 'assets/bg-game.webp',
+    'assets/seal-success.webp', 'assets/seal-fail.webp'];
+  for (const id of Object.keys(roles)) files.push(roleImage(id), roleThumbImage(id));
+  const load = () => files.forEach((src) => { const img = new Image(); img.decoding = 'async'; img.src = src; });
+  // Esperamos a que el navegador esté libre para no frenar la pantalla actual
+  if ('requestIdleCallback' in window) requestIdleCallback(load, { timeout: 2000 });
+  else setTimeout(load, 300);
 }
 
 // Retrato pequeño y redondo de un personaje (con inicial de respaldo)
@@ -49,7 +69,7 @@ function roleThumb(roleId, size = 'md') {
   const role = roles[roleId];
   return `<span class="thumb thumb-${size} team-${role.team}" aria-hidden="true">
     <span class="thumb-letter">${role.name[0]}</span>
-    ${optionalImg(roleImage(roleId))}
+    ${optionalImg(roleThumbImage(roleId))}
   </span>`;
 }
 
@@ -70,13 +90,23 @@ function saveName(name) {
 
 // ---------- Pantalla de inicio ----------
 
+// Si alguien entró con el link del QR (…/index.html?sala=ABCD), traemos ese código
+function invitedRoomCode() {
+  const code = new URLSearchParams(location.search).get('sala') || '';
+  return /^[A-Z]{4}$/i.test(code) ? code.toUpperCase() : '';
+}
+
 function renderHome(status = '') {
   currentView = null;
   document.body.dataset.screen = 'home';
+  closeQrDialog();
+
+  const invited = invitedRoomCode();
+  if (!status && invited) status = `Te invitaron a la sala ${invited}. Escribe tu nombre y toca Unirme.`;
   app.innerHTML = `
     <section class="home">
       <header class="home-brand">
-        ${optionalImg('assets/logo.png', '', 'logo')}
+        ${optionalImg('assets/logo.webp', '', 'logo')}
         <h1>Avalon</h1>
         <p class="tagline">Leales y traidores alrededor de la mesa redonda.</p>
       </header>
@@ -92,7 +122,7 @@ function renderHome(status = '') {
         <label for="code-input">Código de sala</label>
         <div class="join-row">
           <input id="code-input" class="code-input" maxlength="4" placeholder="ABCD"
-                 autocapitalize="characters" autocomplete="off">
+                 autocapitalize="characters" autocomplete="off" value="${escapeHtml(invited)}">
           <button class="btn ghost" data-action="join-room">Unirme</button>
         </div>
 
@@ -110,11 +140,15 @@ function renderView(view) {
   // Solo conservamos la selección mientras yo sea el líder eligiendo
   if (view.phase !== 'team_building' || view.leaderId !== view.myId) selectedTeam.clear();
 
+  preloadGameImages(); // ya estamos en una sala: bajamos las imágenes mientras esperan
+
   if (view.phase === 'lobby') {
     roleVisible = false;
     app.innerHTML = renderLobby(view);
     return;
   }
+
+  closeQrDialog(); // ya empezó la partida
 
   app.innerHTML =
     renderRoleCard(view) +
@@ -193,7 +227,7 @@ function renderTableCenter(view) {
     let inner = size;
     if (result) {
       cls += result.success ? ' success' : ' fail';
-      inner = `${result.success ? '✓' : '✗'}${optionalImg(result.success ? 'assets/seal-success.png' : 'assets/seal-fail.png')}`;
+      inner = `${result.success ? '✓' : '✗'}${optionalImg(result.success ? 'assets/seal-success.webp' : 'assets/seal-fail.webp')}`;
     } else if (i === view.questIndex) {
       cls += ' current';
     }
@@ -231,10 +265,14 @@ function renderLobby(view) {
   if (!enoughPlayers) startLabel = `Faltan ${minimo_jugadores - n} jugador(es)`;
   else if (!check.ok) startLabel = 'Ajusta los personajes';
 
+  const inviteButton = '<button class="btn ghost" data-action="show-qr">Invitar con QR</button>';
+
   const panel = isHost
-    ? `<p>Comparte el código con tus amigos. Cuando estén todos en la mesa, empieza.</p>
+    ? `<p>Comparte el código o el QR con tus amigos. Cuando estén todos en la mesa, empieza.</p>
+       ${inviteButton}
        <button class="btn primary" data-action="start-game" ${canStart ? '' : 'disabled'}>${startLabel}</button>`
-    : `<p>Ya estás en la mesa. ${host ? escapeHtml(host.name) : 'El anfitrión'} empezará la partida cuando estén todos.</p>`;
+    : `<p>Ya estás en la mesa. ${host ? escapeHtml(host.name) : 'El anfitrión'} empezará la partida cuando estén todos.</p>
+       ${inviteButton}`;
 
   return `
     ${renderTable(view, center)}
@@ -308,7 +346,7 @@ function renderRoleCard(view) {
   if (!roleVisible) {
     return `
       <button class="role-sealed" data-action="toggle-role">
-        <span class="card-back" aria-hidden="true">${optionalImg('assets/card-back.png')}</span>
+        <span class="card-back" aria-hidden="true">${optionalImg('assets/card-back.webp')}</span>
         <span>
           <strong>Ver mi rol</strong>
           <small>Ábrelo cuando nadie esté mirando tu pantalla.</small>
@@ -470,6 +508,127 @@ function renderLastResults(view) {
   return html ? `<section class="log"><h3>Lo último que pasó</h3>${html}</section>` : '';
 }
 
+// ---------- QR para invitar ----------
+
+const qrDialog = document.getElementById('qr-dialog');
+let qrLink = '';
+
+let qrRoomCode = '';
+
+// ¿Abriste el juego como localhost? Ese link no sirve en otros celulares.
+function isLocalhost() {
+  return ['localhost', '127.0.0.1', '[::1]', ''].includes(location.hostname) || location.protocol === 'file:';
+}
+
+// ¿Es una IP de red local (Wi-Fi de tu casa)?
+function isLanAddress(host) {
+  return /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+}
+
+function loadSavedLanIp() {
+  try { return localStorage.getItem('avalon-lan-ip') || ''; } catch { return ''; }
+}
+
+function saveLanIp(ip) {
+  try { localStorage.setItem('avalon-lan-ip', ip); } catch { /* no pasa nada */ }
+}
+
+// Link que abre el juego con el código ya escrito: …/index.html?sala=ABCD
+// En localhost usamos la IP que escribiste, con el mismo puerto (ej. 5500).
+function inviteLink(code) {
+  let origin = location.origin;
+  const lanIp = loadSavedLanIp();
+  if (isLocalhost() && lanIp) {
+    origin = `http://${lanIp}${location.port ? ':' + location.port : ''}`;
+  }
+  return `${origin}${location.pathname}?sala=${encodeURIComponent(code)}`;
+}
+
+function openQrDialog(code) {
+  qrRoomCode = code;
+  qrLink = inviteLink(code);
+  document.getElementById('qr-room-code').textContent = code;
+
+  // qrcode-generator: tipo 0 = tamaño automático, 'M' = corrección de errores media
+  const box = document.getElementById('qr-box');
+  if (typeof qrcode === 'function') {
+    const qr = qrcode(0, 'M');
+    qr.addData(qrLink);
+    qr.make();
+    box.innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  } else {
+    box.innerHTML = '<p class="qr-help">No se pudo cargar el generador de QR. Revisa tu conexión y comparte el link.</p>';
+  }
+
+  // Avisos según desde dónde abriste el juego
+  const warning = document.getElementById('qr-warning');
+  const localForm = document.getElementById('qr-local');
+  const local = isLocalhost();
+  const lanIp = loadSavedLanIp();
+
+  localForm.hidden = !local;
+  if (local) document.getElementById('qr-ip').value = lanIp;
+
+  let message = '';
+  let tone = 'warn';
+  if (local && !lanIp) {
+    message = 'Así como está, este QR apunta a "localhost" y no abrirá en otros celulares. Escribe abajo la IP de tu compu.';
+  } else if (local && lanIp) {
+    message = `El QR abre ${lanIp}. Los celulares deben estar en el mismo Wi-Fi que tu compu.`;
+    tone = 'info';
+  } else if (isLanAddress(location.hostname)) {
+    message = 'Los celulares deben estar en el mismo Wi-Fi que tu compu.';
+    tone = 'info';
+  }
+  warning.hidden = !message;
+  warning.textContent = message;
+  warning.dataset.tone = tone;
+
+  // En celulares con "Compartir" (WhatsApp, etc.) usamos eso; si no, copiar
+  qrDialog.querySelector('[data-qr="share"]').textContent = navigator.share ? 'Compartir link' : 'Copiar link';
+
+  if (!qrDialog.open) qrDialog.showModal();
+}
+
+function closeQrDialog() {
+  if (qrDialog && qrDialog.open) qrDialog.close();
+}
+
+async function shareInviteLink() {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Avalon', text: 'Únete a mi partida de Avalon', url: qrLink });
+    } catch { /* cerraron el menú de compartir */ }
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(qrLink);
+    showToast('Link copiado. Pégalo en el chat de tus amigos.');
+  } catch {
+    window.prompt('Copia este link:', qrLink);
+  }
+}
+
+// Guardar la IP escrita y volver a dibujar el QR con ella
+document.getElementById('qr-local').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const ip = document.getElementById('qr-ip').value.trim();
+  if (ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+    showToast('Escribe la IP con este formato: 192.168.1.50');
+    return;
+  }
+  saveLanIp(ip);
+  openQrDialog(qrRoomCode);
+});
+
+qrDialog.addEventListener('click', (e) => {
+  if (e.target === qrDialog) { closeQrDialog(); return; } // clic fuera de la ventana
+  const el = e.target.closest('[data-qr]');
+  if (!el) return;
+  if (el.dataset.qr === 'close') closeQrDialog();
+  if (el.dataset.qr === 'share') shareInviteLink();
+});
+
 // ---------- Eventos (un solo listener para todos los botones) ----------
 
 function readName() {
@@ -500,6 +659,9 @@ app.addEventListener('click', (e) => {
     case 'toggle-role':
       roleVisible = !roleVisible;
       renderView(currentView);
+      break;
+    case 'show-qr':
+      if (currentView && currentView.roomCode) openQrDialog(currentView.roomCode);
       break;
     case 'start-game':
       sendAction({ type: 'start' });

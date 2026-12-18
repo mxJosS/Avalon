@@ -12,6 +12,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
 
   <link rel="stylesheet" href="css/styles.css">
+
+  <!-- Imágenes de la pantalla de inicio: el navegador las pide desde el principio -->
+  <link rel="preload" as="image" href="assets/bg-menu.webp" type="image/webp">
+  <link rel="preload" as="image" href="assets/logo.webp" type="image/webp">
 </head>
 <body data-screen="home">
   <!-- Todo el juego se dibuja dentro de #app desde ui.js -->
@@ -20,8 +24,34 @@
   <!-- Mensajitos de error / aviso -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <!-- Ventana del QR para invitar (fuera de #app para que no se cierre cuando entra alguien) -->
+  <dialog id="qr-dialog" class="qr-dialog" aria-labelledby="qr-title">
+    <h2 id="qr-title">Invita a tus amigos</h2>
+    <p class="qr-help">Que escaneen el código con la cámara del celular.</p>
+    <div id="qr-box" class="qr-box"></div>
+    <p class="qr-code-label">Código de sala <strong id="qr-room-code"></strong></p>
+    <p id="qr-warning" class="qr-warning" hidden></p>
+
+    <!-- Solo aparece en localhost: la IP de tu compu en el Wi-Fi para que el QR abra en otros celulares -->
+    <form id="qr-local" class="qr-local" hidden>
+      <label for="qr-ip">IP de tu compu en el Wi-Fi</label>
+      <div class="qr-local-row">
+        <input id="qr-ip" inputmode="decimal" placeholder="192.168.1.50" autocomplete="off">
+        <button class="btn ink" type="submit">Usar</button>
+      </div>
+      <small>En la terminal escribe <code>hostname -I</code> y usa el primer número.</small>
+    </form>
+    <div class="qr-actions">
+      <button class="btn primary" data-qr="share">Copiar link</button>
+      <button class="btn ink" data-qr="close">Cerrar</button>
+    </div>
+  </dialog>
+
   <!-- PeerJS: la librería que conecta los navegadores entre sí (WebRTC) -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <!-- qrcode-generator: dibuja el código QR para invitar -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 
   <!-- El orden importa: cada archivo usa cosas de los anteriores -->
   <script src="js/config.js"></script>   <!-- reglas y roles -->
