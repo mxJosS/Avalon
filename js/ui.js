@@ -2,6 +2,9 @@
 // ui.js — Dibuja las pantallas y escucha los botones.
 // No sabe nada de la red: solo recibe una "vista" (renderView)
 // y manda acciones con sendAction() (definida en main.js).
+//
+// Las imágenes viven en /assets. Si una imagen no existe todavía,
+// se quita sola (onerror) y queda el diseño de respaldo con CSS.
 // ============================================================
 
 const app = document.getElementById('app');
@@ -25,11 +28,36 @@ function nameOf(view, id) {
   return p ? escapeHtml(p.name) : '???';
 }
 
+// "Ana López" -> "AL", "Beto" -> "BE"
+function initials(name) {
+  const parts = String(name).trim().split(/\s+/);
+  const text = parts.length > 1 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2);
+  return escapeHtml(text.toUpperCase());
+}
+
+// Imagen opcional: si el archivo no existe, desaparece y queda el respaldo
+function optionalImg(src, alt = '', className = '') {
+  return `<img class="${className}" src="${src}" alt="${escapeHtml(alt)}" onerror="this.remove()">`;
+}
+
+function roleImage(roleId) {
+  return `assets/roles/${roleId.toLowerCase()}.png`;
+}
+
+// Retrato pequeño y redondo de un personaje (con inicial de respaldo)
+function roleThumb(roleId, size = 'md') {
+  const role = roles[roleId];
+  return `<span class="thumb thumb-${size} team-${role.team}" aria-hidden="true">
+    <span class="thumb-letter">${role.name[0]}</span>
+    ${optionalImg(roleImage(roleId))}
+  </span>`;
+}
+
 function showToast(message) {
   toastEl.textContent = message;
   toastEl.classList.remove('hidden');
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toastEl.classList.add('hidden'), 3000);
+  showToast.timer = setTimeout(() => toastEl.classList.add('hidden'), 3200);
 }
 
 function loadSavedName() {
@@ -44,44 +72,147 @@ function saveName(name) {
 
 function renderHome(status = '') {
   currentView = null;
+  document.body.dataset.screen = 'home';
   app.innerHTML = `
-    <section class="card home">
-      <h1>Avalon</h1>
-      <p class="subtitle">La resistencia de Arturo</p>
-      <label>Tu nombre
-        <input id="name-input" maxlength="20" placeholder="Ej. Ana" value="${escapeHtml(loadSavedName())}">
-      </label>
-      <button data-action="create-room">Crear sala</button>
-      <div class="divider">o únete a una</div>
-      <label>Código de sala
-        <input id="code-input" maxlength="4" placeholder="ABCD" autocapitalize="characters">
-      </label>
-      <button class="secondary" data-action="join-room">Unirme</button>
-      <p class="status">${escapeHtml(status)}</p>
+    <section class="home">
+      <header class="home-brand">
+        ${optionalImg('assets/logo.png', '', 'logo')}
+        <h1>Avalon</h1>
+        <p class="tagline">Leales y traidores alrededor de la mesa redonda.</p>
+      </header>
+
+      <div class="home-form">
+        <label for="name-input">Tu nombre</label>
+        <input id="name-input" maxlength="20" placeholder="Como te conocen tus amigos" autocomplete="nickname"
+               value="${escapeHtml(loadSavedName())}">
+        <button class="btn primary" data-action="create-room">Crear sala</button>
+
+        <p class="or">o entra a la sala de un amigo</p>
+
+        <label for="code-input">Código de sala</label>
+        <div class="join-row">
+          <input id="code-input" class="code-input" maxlength="4" placeholder="ABCD"
+                 autocapitalize="characters" autocomplete="off">
+          <button class="btn ghost" data-action="join-room">Unirme</button>
+        </div>
+
+        <p class="status" role="status">${escapeHtml(status)}</p>
+      </div>
     </section>`;
 }
 
-// ---------- Pantalla principal (según la fase) ----------
+// ---------- Pantalla de juego ----------
 
 function renderView(view) {
   currentView = view;
+  document.body.dataset.screen = 'game';
 
   // Solo conservamos la selección mientras yo sea el líder eligiendo
   if (view.phase !== 'team_building' || view.leaderId !== view.myId) selectedTeam.clear();
-  if (view.phase === 'lobby') roleVisible = false;
 
   if (view.phase === 'lobby') {
+    roleVisible = false;
     app.innerHTML = renderLobby(view);
     return;
   }
 
   app.innerHTML =
     renderRoleCard(view) +
-    renderBoard(view) +
-    renderPhase(view) +
-    renderLastResults(view) +
-    renderPlayers(view);
+    renderTable(view, renderTableCenter(view)) +
+    `<section class="panel">${renderPhase(view)}</section>` +
+    renderLastResults(view);
 }
+
+// ---------- La mesa redonda ----------
+
+// ¿Los asientos se pueden tocar ahora? (líder eligiendo o asesino apuntando)
+function seatMode(view) {
+  if (view.phase === 'team_building' && view.leaderId === view.myId) return 'pick-team';
+  if (view.phase === 'assassination' && view.me && view.me.role === 'ASSASSIN') return 'assassinate';
+  return null;
+}
+
+function renderTable(view, centerHtml) {
+  const n = view.players.length;
+  const mode = seatMode(view);
+  const revealed = view.revealedRoles || [];
+
+  const seats = view.players.map((p, i) => {
+    // Repartimos a los jugadores en círculo, empezando arriba y en sentido horario
+    const angle = (-90 + (360 / Math.max(n, 1)) * i) * (Math.PI / 180);
+    const x = 50 + 41 * Math.cos(angle);
+    const y = 50 + 41 * Math.sin(angle);
+
+    const inTeam = mode === 'pick-team' ? selectedTeam.has(p.id) : view.proposedTeam.includes(p.id);
+    const done =
+      (view.phase === 'team_vote' && view.votedIds.includes(p.id)) ||
+      (view.phase === 'quest' && view.playedIds.includes(p.id));
+    const reveal = revealed.find((r) => r.id === p.id);
+
+    const classes = ['seat'];
+    if (y < 50) classes.push('upper'); // en la mitad de arriba el nombre va arriba (por fuera de la mesa)
+    if (p.id === view.leaderId) classes.push('is-leader');
+    if (p.id === view.myId) classes.push('is-me');
+    if (!p.connected) classes.push('is-offline');
+    if (inTeam) classes.push('in-team');
+    if (done) classes.push('is-done');
+    if (reveal) classes.push(`team-${reveal.team}`);
+    if (view.phase === 'game_over' && p.id === view.assassinTargetId) classes.push('is-target');
+
+    let action = '';
+    if (mode === 'pick-team') action = `data-action="toggle-member" aria-pressed="${inTeam}"`;
+    if (mode === 'assassinate' && p.id !== view.myId) action = 'data-action="assassinate"';
+    const tag = action ? 'button' : 'div';
+
+    const label = `${escapeHtml(p.name)}${p.id === view.myId ? ' (tú)' : ''}`;
+
+    return `
+      <${tag} class="${classes.join(' ')}" style="--x:${x.toFixed(2)}%; --y:${y.toFixed(2)}%"
+              data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" ${action}
+              aria-label="${label}${p.id === view.leaderId ? ', líder' : ''}">
+        <span class="token">
+          ${p.id === view.leaderId ? '<span class="crown" aria-hidden="true">♛</span>' : ''}
+          ${reveal ? roleThumb(reveal.role, 'seat') : initials(p.name)}
+        </span>
+        <span class="seat-name">${escapeHtml(p.name)}</span>
+      </${tag}>`;
+  }).join('');
+
+  return `
+    <section class="round-table" aria-label="Mesa redonda">
+      <div class="table-top">${centerHtml}</div>
+      ${seats}
+    </section>`;
+}
+
+function renderTableCenter(view) {
+  const seals = view.questSizes.map((size, i) => {
+    const result = view.questResults[i];
+    const twoFails = view.failsRequired[i] === 2;
+    let cls = 'seal';
+    let inner = size;
+    if (result) {
+      cls += result.success ? ' success' : ' fail';
+      inner = `${result.success ? '✓' : '✗'}${optionalImg(result.success ? 'assets/seal-success.png' : 'assets/seal-fail.png')}`;
+    } else if (i === view.questIndex) {
+      cls += ' current';
+    }
+    const title = `Misión ${i + 1}: equipo de ${size}${twoFails ? ', necesita 2 fracasos' : ''}`;
+    return `<span class="${cls}" title="${title}">${inner}${twoFails && !result ? '<i class="two">2✗</i>' : ''}</span>`;
+  }).join('');
+
+  const pips = Array.from({ length: max_rejections }, (_, i) =>
+    `<span class="pip ${i < view.rejections ? 'on' : ''}"></span>`).join('');
+
+  const caption = view.phase === 'game_over' ? 'Fin de la partida' : `Misión ${view.questIndex + 1}`;
+
+  return `
+    <p class="table-caption">${caption}</p>
+    <div class="quests">${seals}</div>
+    <div class="rejections" title="5 equipos rechazados seguidos y ganan los malos">Rechazos ${pips}</div>`;
+}
+
+// ---------- Lobby ----------
 
 function renderLobby(view) {
   const isHost = view.myId === view.hostId;
@@ -89,31 +220,26 @@ function renderLobby(view) {
   const enoughPlayers = n >= minimo_jugadores && n <= maximo_jugadores;
   const check = checkCharacters(view.options, n);
   const canStart = enoughPlayers && check.ok;
+  const host = view.players.find((p) => p.id === view.hostId);
 
-  const playerList = view.players.map((p) => `
-    <li>${escapeHtml(p.name)}${p.id === view.hostId ? ' <span class="badge">anfitrión</span>' : ''}${p.id === view.myId ? ' (tú)' : ''}</li>
-  `).join('');
+  const center = `
+    <p class="table-caption">Código de sala</p>
+    <p class="room-code">${escapeHtml(view.roomCode || '····')}</p>
+    <p class="table-caption small">${n} de ${maximo_jugadores} lugares</p>`;
 
   let startLabel = 'Empezar partida';
-  if (!enoughPlayers) startLabel = `Faltan jugadores (${n}/${minimo_jugadores})`;
+  if (!enoughPlayers) startLabel = `Faltan ${minimo_jugadores - n} jugador(es)`;
   else if (!check.ok) startLabel = 'Ajusta los personajes';
 
-  const hostControls = isHost ? `
-    <button data-action="start-game" ${canStart ? '' : 'disabled'}>${startLabel}</button>
-  ` : '<p class="muted">Esperando a que el anfitrión empiece la partida…</p>';
+  const panel = isHost
+    ? `<p>Comparte el código con tus amigos. Cuando estén todos en la mesa, empieza.</p>
+       <button class="btn primary" data-action="start-game" ${canStart ? '' : 'disabled'}>${startLabel}</button>`
+    : `<p>Ya estás en la mesa. ${host ? escapeHtml(host.name) : 'El anfitrión'} empezará la partida cuando estén todos.</p>`;
 
   return `
-    <section class="card">
-      <p class="muted">Código de la sala</p>
-      <div class="room-code">${escapeHtml(view.roomCode || '')}</div>
-      <p class="muted">Compártelo con tus amigos</p>
-    </section>
-    <section class="card">
-      <h2>Jugadores (${n}/${maximo_jugadores})</h2>
-      <ul class="player-list">${playerList}</ul>
-    </section>
-    ${renderCharacterPicker(view, isHost, check)}
-    <section class="card">${hostControls}</section>`;
+    ${renderTable(view, center)}
+    <section class="panel">${panel}</section>
+    ${renderCharacterPicker(view, isHost, check)}`;
 }
 
 // Revisa si los personajes elegidos caben con este número de jugadores
@@ -124,92 +250,96 @@ function checkCharacters(options, n) {
 
   const goodSlots = n - evilSlots;
   let warning = '';
-  if (good.length > goodSlots) warning = `Hay ${goodSlots} lugares buenos y elegiste ${good.length} personajes buenos.`;
-  else if (evil.length > evilSlots) warning = `Hay ${evilSlots} lugares malos y elegiste ${evil.length} personajes malos.`;
+  if (good.length > goodSlots) warning = `Hay ${goodSlots} lugares buenos y elegiste ${good.length} personajes buenos. Quita alguno.`;
+  else if (evil.length > evilSlots) warning = `Hay ${evilSlots} lugares malos y elegiste ${evil.length} personajes malos. Quita alguno.`;
 
   return { ok: !warning, warning, good, evil, goodSlots, evilSlots };
 }
 
-// Lista de personajes con casillas. El anfitrión las cambia; los demás solo las ven.
+// Lista de personajes con interruptores. El anfitrión los cambia; los demás solo los ven.
 function renderCharacterPicker(view, isHost, check) {
   const items = personajes_opcionales.map((id) => {
     const role = roles[id];
-    const label = id === 'MERLIN' ? 'Merlín + Asesino' : role.name;
+    const label = id === 'MERLIN' ? 'Merlín y el Asesino' : role.name;
+    const desc = id === 'MERLIN'
+      ? 'Van juntos. Sin ellos, los buenos ganan directo con 3 misiones.'
+      : role.description;
     return `
-      <label class="character ${role.team}">
-        <input type="checkbox" data-option="${id}" ${view.options[id] ? 'checked' : ''} ${isHost ? '' : 'disabled'}>
-        <span>
+      <label class="character team-${role.team}">
+        ${roleThumb(id)}
+        <span class="character-text">
           <strong>${label}</strong>
-          <small>${id === 'MERLIN' ? 'Van juntos. Sin Merlín, los buenos ganan con 3 misiones.' : role.description}</small>
+          <small>${desc}</small>
         </span>
+        <input type="checkbox" class="switch" data-option="${id}"
+               ${view.options[id] ? 'checked' : ''} ${isHost ? '' : 'disabled'}>
       </label>`;
   }).join('');
 
-  let summary = '<p class="muted">Los lugares que sobren se llenan con Leales servidores y Esbirros.</p>';
+  let summary = '';
   if (check.goodSlots !== null) {
     summary = `
       <p class="slots">
-        <span class="good-text">Buenos: ${check.good.length}/${check.goodSlots}</span> ·
-        <span class="evil-text">Malos: ${check.evil.length}/${check.evilSlots}</span>
-      </p>
-      <p class="muted">Los lugares que sobren se llenan con Leales servidores y Esbirros.</p>`;
+        <span class="good-text">Buenos ${check.good.length} de ${check.goodSlots}</span>
+        <span class="evil-text">Malos ${check.evil.length} de ${check.evilSlots}</span>
+      </p>`;
   }
+  summary += '<p class="hint">Los lugares que sobren se llenan con Leales servidores y Esbirros.</p>';
   if (view.options.MORGANA && !view.options.PERCIVAL) {
-    summary += '<p class="muted">Ojo: Morgana sin Percival no tiene a quién engañar.</p>';
+    summary += '<p class="hint">Morgana sin Percival no tiene a quién engañar.</p>';
   }
   if (!check.ok) summary += `<p class="warning">${check.warning}</p>`;
 
   return `
-    <section class="card">
+    <section class="picker">
       <h2>Personajes</h2>
+      ${isHost ? '' : '<p class="hint">Solo el anfitrión puede cambiarlos.</p>'}
       ${items}
       ${summary}
     </section>`;
 }
 
+// ---------- Carta de rol ----------
+
 function renderRoleCard(view) {
-  if (!view.me) return '';
+  if (!view.me || view.phase === 'game_over') return ''; // al final ya se revelan todos
+  const { me } = view;
+
   if (!roleVisible) {
-    return `<section class="card role-card hidden-role">
-      <button class="secondary" data-action="toggle-role">👁 Ver mi rol (que nadie mire)</button>
-    </section>`;
+    return `
+      <button class="role-sealed" data-action="toggle-role">
+        <span class="card-back" aria-hidden="true">${optionalImg('assets/card-back.png')}</span>
+        <span>
+          <strong>Ver mi rol</strong>
+          <small>Ábrelo cuando nadie esté mirando tu pantalla.</small>
+        </span>
+      </button>`;
   }
 
-  const { me } = view;
   const knowledge = me.knowledge && me.knowledge.ids.length
-    ? `<p><strong>${me.knowledge.label}</strong><br>${me.knowledge.ids.map((id) => nameOf(view, id)).join(', ')}</p>`
+    ? `<div class="knowledge">
+         <p>${me.knowledge.label}</p>
+         <ul>${me.knowledge.ids.map((id) => `<li>${nameOf(view, id)}</li>`).join('')}</ul>
+       </div>`
     : '';
 
   return `
-    <section class="card role-card ${me.team}">
-      <p class="muted">Tu rol</p>
-      <h2>${me.roleName}</h2>
-      <p class="team-label">${me.team === 'good' ? 'Leal a Arturo' : 'Siervo de Mordred'}</p>
-      <p>${me.description}</p>
-      ${knowledge}
-      <button class="secondary" data-action="toggle-role">Ocultar</button>
+    <section class="role-card team-${me.team}">
+      <div class="role-art">
+        <span class="role-letter" aria-hidden="true">${me.roleName[0]}</span>
+        ${optionalImg(roleImage(me.role), me.roleName)}
+      </div>
+      <div class="role-body">
+        <p class="role-team">${me.team === 'good' ? 'Leal a Arturo' : 'Siervo de Mordred'}</p>
+        <h2>${me.roleName}</h2>
+        <p>${me.description}</p>
+        ${knowledge}
+        <button class="btn ink small" data-action="toggle-role">Ocultar mi rol</button>
+      </div>
     </section>`;
 }
 
-function renderBoard(view) {
-  const quests = view.questSizes.map((size, i) => {
-    const result = view.questResults[i];
-    let cls = 'quest';
-    if (result) cls += result.success ? ' success' : ' fail';
-    else if (i === view.questIndex) cls += ' current';
-    const star = view.failsRequired[i] === 2 ? '<small>2✗</small>' : '';
-    return `<div class="${cls}">${size}${star}</div>`;
-  }).join('');
-
-  const rejections = Array.from({ length: max_rejections }, (_, i) =>
-    `<span class="dot ${i < view.rejections ? 'on' : ''}"></span>`).join('');
-
-  return `
-    <section class="card">
-      <div class="quests">${quests}</div>
-      <div class="rejections">Rechazos: ${rejections}</div>
-    </section>`;
-}
+// ---------- Panel de la fase actual ----------
 
 function renderPhase(view) {
   switch (view.phase) {
@@ -222,144 +352,129 @@ function renderPhase(view) {
   }
 }
 
+function teamNames(view) {
+  return view.proposedTeam.map((id) => nameOf(view, id)).join(', ');
+}
+
 function renderTeamBuilding(view) {
   const size = view.questSizes[view.questIndex];
+  const twoFails = view.failsRequired[view.questIndex] === 2
+    ? '<p class="hint">Esta misión necesita 2 cartas de fracaso para fallar.</p>'
+    : '';
 
   if (view.leaderId !== view.myId) {
-    return `<section class="card"><h2>Misión ${view.questIndex + 1}</h2>
-      <p>👑 <strong>${nameOf(view, view.leaderId)}</strong> está eligiendo un equipo de ${size}.</p></section>`;
+    return `
+      <h2>${nameOf(view, view.leaderId)} arma el equipo</h2>
+      <p>Está eligiendo a ${size} jugadores para la misión ${view.questIndex + 1}. Opina en voz alta.</p>
+      ${twoFails}`;
   }
 
-  const options = view.players.map((p) => `
-    <button class="pick ${selectedTeam.has(p.id) ? 'selected' : ''}" data-action="toggle-member" data-id="${escapeHtml(p.id)}">
-      ${escapeHtml(p.name)}${p.id === view.myId ? ' (tú)' : ''}
-    </button>`).join('');
-
   return `
-    <section class="card">
-      <h2>👑 Eres el líder</h2>
-      <p>Elige ${size} jugadores para la misión ${view.questIndex + 1}.</p>
-      <div class="pick-list">${options}</div>
-      <button data-action="propose-team" ${selectedTeam.size === size ? '' : 'disabled'}>
-        Proponer equipo (${selectedTeam.size}/${size})
-      </button>
-    </section>`;
+    <h2>Te toca ser el líder</h2>
+    <p>Toca en la mesa a los ${size} jugadores que irán a la misión ${view.questIndex + 1}. Puedes incluirte.</p>
+    ${twoFails}
+    <button class="btn primary" data-action="propose-team" ${selectedTeam.size === size ? '' : 'disabled'}>
+      Proponer equipo (${selectedTeam.size} de ${size})
+    </button>`;
 }
 
 function renderTeamVote(view) {
   const voted = view.votedIds.includes(view.myId);
-  const team = view.proposedTeam.map((id) => nameOf(view, id)).join(', ');
-
   const actions = voted
-    ? `<p class="muted">Votaste. Esperando a los demás (${view.votedIds.length}/${view.players.length})…</p>`
+    ? `<p class="hint">Ya votaste. Faltan ${view.players.length - view.votedIds.length}.</p>`
     : `<div class="row">
-         <button class="approve" data-action="vote" data-value="yes">Aprobar</button>
-         <button class="reject" data-action="vote" data-value="no">Rechazar</button>
+         <button class="btn approve" data-action="vote" data-value="yes">Aprobar</button>
+         <button class="btn reject" data-action="vote" data-value="no">Rechazar</button>
        </div>`;
 
   return `
-    <section class="card">
-      <h2>Votación del equipo</h2>
-      <p>${nameOf(view, view.leaderId)} propone: <strong>${team}</strong></p>
-      ${actions}
-    </section>`;
+    <h2>¿Va este equipo?</h2>
+    <p>${nameOf(view, view.leaderId)} propone a <strong>${teamNames(view)}</strong>.</p>
+    ${actions}`;
 }
 
 function renderQuest(view) {
   const inTeam = view.proposedTeam.includes(view.myId);
   const played = view.playedIds.includes(view.myId);
-  const team = view.proposedTeam.map((id) => nameOf(view, id)).join(', ');
-  const progress = `${view.playedIds.length}/${view.proposedTeam.length}`;
+  const left = view.proposedTeam.length - view.playedIds.length;
 
-  let body;
   if (!inTeam) {
-    body = `<p class="muted">El equipo está en la misión (${progress})…</p>`;
-  } else if (played) {
-    body = `<p class="muted">Ya jugaste tu carta. Esperando (${progress})…</p>`;
-  } else {
-    // Se muestran los dos botones a todos para que nadie se delate
-    // por la pantalla. Si un leal toca Fracaso, el anfitrión lo rechaza.
-    body = `<div class="row">
-      <button class="approve" data-action="quest-card" data-value="success">Éxito</button>
-      <button class="reject" data-action="quest-card" data-value="fail">Fracaso</button>
-    </div>`;
+    return `
+      <h2>El equipo está en la misión</h2>
+      <p><strong>${teamNames(view)}</strong> eligen su carta en secreto. Faltan ${left}.</p>`;
+  }
+  if (played) {
+    return `<h2>Carta entregada</h2><p class="hint">Esperando al resto del equipo. Faltan ${left}.</p>`;
   }
 
+  // Se muestran los dos botones a todos para que nadie se delate
+  // por la pantalla. Si un leal toca Fracaso, el anfitrión lo rechaza.
   return `
-    <section class="card">
-      <h2>Misión ${view.questIndex + 1}</h2>
-      <p>Equipo: <strong>${team}</strong></p>
-      ${body}
-    </section>`;
+    <h2>Elige tu carta en secreto</h2>
+    <p>Los leales a Arturo solo pueden jugar Éxito.</p>
+    <div class="row">
+      <button class="btn approve" data-action="quest-card" data-value="success">Éxito</button>
+      <button class="btn reject" data-action="quest-card" data-value="fail">Fracaso</button>
+    </div>`;
 }
 
 function renderAssassination(view) {
   if (!view.me || view.me.role !== 'ASSASSIN') {
-    return `<section class="card"><h2>¡Los buenos ganaron 3 misiones!</h2>
-      <p>Pero el Asesino tiene una última oportunidad: si adivina quién es Merlín, ganan los malos…</p></section>`;
+    return `
+      <h2>Los buenos ganaron 3 misiones</h2>
+      <p>El Asesino tiene una última oportunidad. Si adivina quién es Merlín, ganan los malos.</p>`;
   }
-
-  const targets = view.players
-    .filter((p) => p.id !== view.myId)
-    .map((p) => `<button class="pick" data-action="assassinate" data-id="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>`)
-    .join('');
-
   return `
-    <section class="card">
-      <h2>🗡 Eres el Asesino</h2>
-      <p>¿Quién es Merlín? Platícalo con tus compañeros y elige.</p>
-      <div class="pick-list">${targets}</div>
-    </section>`;
+    <h2>¿Quién es Merlín?</h2>
+    <p>Habla con tus compañeros malvados y toca en la mesa a quien quieras asesinar.</p>`;
 }
 
 function renderGameOver(view) {
   const isHost = view.myId === view.hostId;
-  const listaRoles = view.revealedRoles.map((r) => `
-    <li class="${r.team}">${nameOf(view, r.id)} — ${r.roleName}${r.id === view.assassinTargetId ? ' 🗡' : ''}</li>
-  `).join('');
+  const list = view.revealedRoles.map((r) => `
+    <li class="team-${r.team}">
+      ${roleThumb(r.role, 'sm')}
+      <span><strong>${nameOf(view, r.id)}</strong> ${r.roleName}${r.id === view.assassinTargetId ? ' (asesinado)' : ''}</span>
+    </li>`).join('');
 
   return `
-    <section class="card ${view.winner}">
-      <h2>${view.winner === 'good' ? '🛡 ¡Ganan los leales a Arturo!' : '🔥 ¡Ganan los siervos de Mordred!'}</h2>
+    <div class="verdict team-${view.winner}">
+      <h2>${view.winner === 'good' ? 'Ganan los leales a Arturo' : 'Ganan los siervos de Mordred'}</h2>
       <p>${escapeHtml(view.winReason)}</p>
-      <ul class="player-list roles">${listaRoles}</ul>
-      ${isHost ? '<button data-action="back-to-lobby">Jugar otra vez</button>' : ''}
-    </section>`;
+    </div>
+    <ul class="reveal-list">${list}</ul>
+    ${isHost
+      ? '<button class="btn primary" data-action="back-to-lobby">Jugar otra vez</button>'
+      : '<p class="hint">El anfitrión puede empezar otra partida.</p>'}`;
 }
+
+// ---------- Bitácora (último voto y última misión) ----------
 
 function renderLastResults(view) {
+  if (view.phase === 'game_over') return '';
   let html = '';
 
-  if (view.lastVote && view.phase !== 'game_over') {
+  if (view.lastVote) {
     const yes = Object.keys(view.lastVote.votes).filter((id) => view.lastVote.votes[id]).map((id) => nameOf(view, id));
     const no = Object.keys(view.lastVote.votes).filter((id) => !view.lastVote.votes[id]).map((id) => nameOf(view, id));
-    html += `<p><strong>Última votación:</strong> ${view.lastVote.approved ? 'aprobada ✅' : 'rechazada ❌'}<br>
-      <small>A favor: ${yes.join(', ') || '—'} · En contra: ${no.join(', ') || '—'}</small></p>`;
+    html += `
+      <p><strong>Última votación: ${view.lastVote.approved ? 'aprobada' : 'rechazada'}.</strong><br>
+        A favor: ${yes.join(', ') || 'nadie'}. En contra: ${no.join(', ') || 'nadie'}.</p>`;
   }
-
   if (view.lastQuest) {
-    html += `<p><strong>Misión ${view.lastQuest.questNumber}:</strong>
-      ${view.lastQuest.success ? 'éxito ✅' : 'fracaso ❌'} (${view.lastQuest.fails} carta(s) de fracaso)</p>`;
+    html += `
+      <p><strong>Misión ${view.lastQuest.questNumber}: ${view.lastQuest.success ? 'éxito' : 'fracaso'}.</strong>
+        ${view.lastQuest.fails === 0 ? 'Nadie jugó fracaso.' : `Hubo ${view.lastQuest.fails} carta(s) de fracaso.`}</p>`;
   }
 
-  return html ? `<section class="card results">${html}</section>` : '';
-}
-
-function renderPlayers(view) {
-  const items = view.players.map((p) => `
-    <li class="${p.connected ? '' : 'offline'}">
-      ${p.id === view.leaderId ? '👑 ' : ''}${escapeHtml(p.name)}${p.id === view.myId ? ' (tú)' : ''}
-      ${view.proposedTeam.includes(p.id) ? '<span class="badge">equipo</span>' : ''}
-      ${p.connected ? '' : '<span class="badge">desconectado</span>'}
-    </li>`).join('');
-  return `<section class="card"><h3>Jugadores</h3><ul class="player-list">${items}</ul></section>`;
+  return html ? `<section class="log"><h3>Lo último que pasó</h3>${html}</section>` : '';
 }
 
 // ---------- Eventos (un solo listener para todos los botones) ----------
 
 function readName() {
   const name = document.getElementById('name-input').value.trim();
-  if (!name) { showToast('Escribe tu nombre.'); return null; }
+  if (!name) { showToast('Escribe tu nombre para entrar.'); return null; }
   saveName(name);
   return name;
 }
@@ -378,7 +493,7 @@ app.addEventListener('click', (e) => {
       const name = readName();
       if (!name) break;
       const code = document.getElementById('code-input').value.trim().toUpperCase();
-      if (code.length !== 4) { showToast('El código tiene 4 letras.'); break; }
+      if (code.length !== 4) { showToast('El código de sala tiene 4 letras.'); break; }
       joinGame(code, name);
       break;
     }
@@ -408,7 +523,7 @@ app.addEventListener('click', (e) => {
       sendAction({ type: 'quest_card', success: el.dataset.value === 'success' });
       break;
     case 'assassinate':
-      if (confirm(`¿Seguro que quieres asesinar a ${el.textContent.trim()}?`)) {
+      if (confirm(`¿Asesinar a ${el.dataset.name}? No hay vuelta atrás.`)) {
         sendAction({ type: 'assassinate', targetId: el.dataset.id });
       }
       break;
@@ -418,9 +533,16 @@ app.addEventListener('click', (e) => {
   }
 });
 
-// Checkboxes de opciones del lobby (solo el anfitrión los ve)
+// Interruptores de personajes del lobby (solo el anfitrión puede moverlos)
 app.addEventListener('change', (e) => {
   const el = e.target.closest('[data-option]');
   if (!el) return;
   sendAction({ type: 'set_options', options: { [el.dataset.option]: el.checked } });
+});
+
+// Enter en el código de sala = Unirme
+app.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'code-input') {
+    app.querySelector('[data-action="join-room"]').click();
+  }
 });

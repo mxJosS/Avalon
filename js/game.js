@@ -383,7 +383,7 @@ function getPlayerView(state, playerId) {
     assassinTargetId: state.assassinTargetId,
     // Los roles de todos solo se revelan al final
     revealedRoles: state.phase === 'game_over'
-      ? state.players.map((p) => ({ id: p.id, roleName: roles[p.role].name, team: roles[p.role].team }))
+      ? state.players.map((p) => ({ id: p.id, role: p.role, roleName: roles[p.role].name, team: roles[p.role].team }))
       : null,
   };
 }

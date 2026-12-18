@@ -1,30 +1,33 @@
 <!DOCTYPE html>
-<html lang="en">
-
+<html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Avalon - MxjosS</title>
-    <link rel="stylesheet" href="css/styles.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#111833">
+  <title>Avalon - MxjosS</title>
+
+  <!-- Tipografías: IM Fell English (títulos, estilo de libro antiguo) y Alegreya Sans (texto) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="css/styles.css">
 </head>
+<body data-screen="home">
+  <!-- Todo el juego se dibuja dentro de #app desde ui.js -->
+  <main id="app"></main>
 
-<body>
+  <!-- Mensajitos de error / aviso -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-    <main id="app"></main>
+  <!-- PeerJS: la librería que conecta los navegadores entre sí (WebRTC) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 
-
-    <div id="toast" class="toast hidden"></div>
-
-
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-
-
-    <script src="js/config.js"></script> <!-- reglas y roles -->
-    <script src="js/game.js"></script> <!-- lógica pura del juego -->
-    <script src="js/network.js"></script> <!-- conexión con PeerJS -->
-    <script src="js/ui.js"></script> <!-- pantallas y botones -->
-    <script src="js/main.js"></script>
-
+  <!-- El orden importa: cada archivo usa cosas de los anteriores -->
+  <script src="js/config.js"></script>   <!-- reglas y roles -->
+  <script src="js/game.js"></script>     <!-- lógica pura del juego -->
+  <script src="js/network.js"></script>  <!-- conexión con PeerJS -->
+  <script src="js/ui.js"></script>       <!-- pantallas y botones -->
+  <script src="js/main.js"></script>     <!-- une todo -->
 </body>
-
 </html>
