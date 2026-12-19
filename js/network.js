@@ -13,6 +13,20 @@
 // que usen el servidor público de PeerJS.
 const PEER_PREFIX = 'avalon-amigos-';
 
+// Servidores para que los celulares se encuentren y, si la red bloquea la
+// conexión directa, para pasar los datos por un intermediario (TURN).
+// Los primeros son los que PeerJS usa por defecto; TURN_PROPIO viene de config.js.
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  {
+    urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+    username: 'peerjs',
+    credential: 'peerjsp',
+  },
+  ...(typeof TURN_PROPIO !== 'undefined' ? TURN_PROPIO : []),
+];
+const PEER_OPTIONS = { config: { iceServers: ICE_SERVERS } };
+
 function generateRoomCode() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // sin I ni O para no confundir
   let code = '';
@@ -41,7 +55,7 @@ class HostConnection {
 
   open() {
     this.code = this.fixedCode || generateRoomCode();
-    this.peer = new Peer(PEER_PREFIX + this.code);
+    this.peer = new Peer(PEER_PREFIX + this.code, PEER_OPTIONS);
 
     this.peer.on('open', () => {
       // 'open' se repite cada vez que reconectamos al servidor: solo la primera cuenta
@@ -117,7 +131,7 @@ class ClientConnection {
   }
 
   join(code) {
-    this.peer = new Peer(); // id aleatorio para esta conexión
+    this.peer = new Peer(PEER_OPTIONS); // id aleatorio para esta conexión
 
     this.peer.on('open', () => {
       this.conn = this.peer.connect(PEER_PREFIX + code, { reliable: true });

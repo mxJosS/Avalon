@@ -69,3 +69,18 @@ const roles = {
         description: 'Conoces a tus compañeros malvados. Sabotea las misiones.',
     },
 };
+
+// ============================================================
+// Conexión entre celulares (servidores ICE)
+// ============================================================
+// PeerJS ya trae un servidor TURN propio, pero usa el puerto 3478 y muchas
+// redes de oficina solo dejan salir por los puertos 80 y 443.
+// Para que funcione ahí, crea una cuenta gratis en Open Relay de Metered
+// (https://www.metered.ca/tools/openrelay/, 20 GB al mes), entra al panel,
+// en "TURN Server" toca "Add Credential" y copia tu usuario y clave aquí.
+// Mientras esté vacío, el juego usa solo los servidores de PeerJS.
+const TURN_PROPIO = [
+  // { urls: 'turn:global.relay.metered.ca:80', username: 'TU_USUARIO', credential: 'TU_CLAVE' },
+  // { urls: 'turn:global.relay.metered.ca:443', username: 'TU_USUARIO', credential: 'TU_CLAVE' },
+  // { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: 'TU_USUARIO', credential: 'TU_CLAVE' },
+];

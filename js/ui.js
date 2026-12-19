@@ -165,6 +165,7 @@ function renderHome(status = '') {
         ${optionalImg('assets/logo.webp', '', 'logo')}
         <h1>Avalon</h1>
         <p class="tagline">Leales y traidores alrededor de la mesa redonda.</p>
+        <button class="link-btn rules-link" data-action="show-rules">${icon('circle-question')} Cómo se juega</button>
       </header>
 
       <div class="home-form">
@@ -194,6 +195,7 @@ function emptyAnim() {
   return {
     newSeats: new Set(), leaderMoved: false, phaseChanged: false,
     questReveal: null, gameOver: false, evilReveal: false, assassinResult: false,
+    ladyMoved: false, ladyResult: null, ladyUsed: null,
   };
 }
 
@@ -214,7 +216,23 @@ function detectChanges(prev, view) {
   const q = view.lastQuest;
   if (q && (!prev.lastQuest || prev.lastQuest.questNumber !== q.questNumber)) a.questReveal = q;
 
+  // Dama del Lago: ¿alguien la acaba de usar?
+  if (view.lady && prev.lady) {
+    a.ladyMoved = view.lady.holderId !== prev.lady.holderId;
+    if (view.lady.checks.length > prev.lady.checks.length) {
+      a.ladyUsed = view.lady.checks[view.lady.checks.length - 1];
+      if (view.lady.myChecks.length > prev.lady.myChecks.length) {
+        a.ladyResult = view.lady.myChecks[view.lady.myChecks.length - 1];
+      }
+    }
+  }
+
+  // Sonidos de los cambios pequeños (los de las pantallas grandes suenan en cada pantalla)
+  if (a.leaderMoved && !a.questReveal) playSound('chime');
+  if (view.phase === 'lady' && prev.phase !== 'lady' && !a.questReveal) playSound('lady');
+
   if (view.lastVote && JSON.stringify(view.lastVote) !== JSON.stringify(prev.lastVote)) {
+    Object.keys(view.lastVote.votes).forEach((_, i) => playSound('blip', i * 0.07));
     voteFlash = { votes: view.lastVote.votes, fresh: true };
     clearTimeout(voteFlashTimer);
     voteFlashTimer = setTimeout(() => {
@@ -240,6 +258,12 @@ function renderView(view) {
   // Pantallas grandes, en orden
   if (anim.questReveal) { const q = anim.questReveal; queueReveal(() => questRevealScreen(q)); }
   if (anim.evilReveal) queueReveal(() => evilRevealScreen(currentView));
+  if (anim.ladyResult) { const r = anim.ladyResult; queueReveal(() => ladyRevealScreen(currentView, r)); }
+  else if (anim.ladyUsed) {
+    const u = anim.ladyUsed;
+    if (u.targetId === view.myId) showToast(`${nameOf(view, u.holderId)} usó la Dama del Lago contigo. Ahora la tienes tú.`);
+    else showToast(`${nameOf(view, u.holderId)} usó la Dama del Lago con ${nameOf(view, u.targetId)}.`);
+  }
   if (anim.assassinResult) queueReveal(() => assassinationScreen(currentView));
   else if (anim.gameOver && view.winner) queueReveal(() => verdictScreen(currentView));
 
@@ -274,10 +298,16 @@ function renderTopbar(view) {
   const endButton = isHostView(view) && inGame
     ? '<button class="chip-btn" data-action="end-game">Terminar partida</button>'
     : '';
+  const muted = isMuted(); // viene de sound.js
   return `
     <header class="topbar">
       <span class="topbar-room">Sala <strong>${escapeHtml(view.roomCode || '')}</strong></span>
       <div class="topbar-actions">
+        <button class="icon-btn" data-action="show-rules" aria-label="Reglas del juego" title="Reglas">${icon('circle-question')}</button>
+        <button class="icon-btn" data-action="toggle-sound" aria-pressed="${!muted}"
+                aria-label="${muted ? 'Activar sonido' : 'Silenciar'}" title="${muted ? 'Activar sonido' : 'Silenciar'}">
+          ${icon(muted ? 'volume-xmark' : 'volume-high')}
+        </button>
         ${endButton}
         <button class="chip-btn" data-action="leave-room">Salir</button>
       </div>
@@ -290,6 +320,7 @@ function renderTopbar(view) {
 function seatMode(view) {
   if (view.phase === 'team_building' && view.leaderId === view.myId) return 'pick-team';
   if (view.phase === 'assassination' && view.me && view.me.role === 'ASSASSIN') return 'assassinate';
+  if (view.phase === 'lady' && view.lady && view.lady.holderId === view.myId) return 'lady';
   return null;
 }
 
@@ -322,20 +353,25 @@ function renderTable(view, centerHtml) {
     if (anim.newSeats.has(p.id)) classes.push('seat-enter');
     if (anim.leaderMoved && p.id === view.leaderId) classes.push('leader-new');
     if (anim.gameOver && reveal) classes.push('reveal-flip');
+    const ladyCandidate = mode === 'lady' && view.lady.candidates.includes(p.id);
+    if (mode === 'lady') classes.push(ladyCandidate ? 'lady-candidate' : 'lady-blocked');
 
     let action = '';
     if (mode === 'pick-team') action = `data-action="toggle-member" aria-pressed="${inTeam}"`;
     if (mode === 'assassinate' && p.id !== view.myId && !reveal) action = 'data-action="assassinate"';
+    if (ladyCandidate) action = 'data-action="lady-pick"';
     const tag = action ? 'button' : 'div';
+    const hasLady = view.lady && view.lady.holderId === p.id && view.phase !== 'lobby';
 
     const label = `${escapeHtml(p.name)}${p.id === view.myId ? ' (tú)' : ''}`;
 
     return `
       <${tag} class="${classes.join(' ')}" style="--x:${x.toFixed(2)}%; --y:${y.toFixed(2)}%; --i:${i}"
               data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" ${action}
-              aria-label="${label}${p.id === view.leaderId ? ', líder' : ''}">
+              aria-label="${label}${p.id === view.leaderId ? ', líder' : ''}${hasLady ? ', tiene la Dama del Lago' : ''}">
         <span class="token">
           ${p.id === view.leaderId ? '<span class="crown" aria-hidden="true">♛</span>' : ''}
+          ${hasLady ? `<span class="lady-badge ${anim.ladyMoved ? 'lady-new' : ''}" title="Tiene la Dama del Lago">${icon('droplet')}</span>` : ''}
           ${reveal ? roleThumb(reveal.role, 'seat') : initials(p.name)}
           ${voteChip(p.id)}
         </span>
@@ -372,13 +408,18 @@ function renderTableCenter(view) {
     }
     const title = `Misión ${i + 1}: equipo de ${size}${twoFails ? ', necesita 2 fracasos' : ''}`;
     const delay = anim.questReveal ? `style="--stamp-delay:${questRevealSeconds(anim.questReveal)}s"` : '';
-    return `<span class="${cls}" ${delay} title="${title}">${inner}${twoFails && !result ? '<i class="two">2✗</i>' : ''}</span>`;
+    // Los sellos con algo que contar (votaciones o resultado) se pueden tocar
+    const hasHistory = result || (view.voteHistory || []).some((v) => v.questIndex === i);
+    const tag = hasHistory ? 'button' : 'span';
+    const attrs = hasHistory ? `data-action="quest-history" data-q="${i}" aria-label="${title}. Ver historial"` : '';
+    return `<${tag} class="${cls}" ${delay} ${attrs} title="${title}">${inner}${twoFails && !result ? '<i class="two">2✗</i>' : ''}</${tag}>`;
   }).join('');
 
   const pips = Array.from({ length: max_rejections }, (_, i) =>
     `<span class="pip ${i < view.rejections ? 'on' : ''}"></span>`).join('');
 
-  const caption = view.phase === 'game_over' ? 'Fin de la partida' : `Misión ${view.questIndex + 1}`;
+  let caption = view.phase === 'game_over' ? 'Fin de la partida' : `Misión ${view.questIndex + 1}`;
+  if (view.phase === 'lady') caption = 'Dama del Lago';
 
   return `
     <p class="table-caption">${caption}</p>
@@ -468,12 +509,25 @@ function renderCharacterPicker(view, isHost, check) {
   }
   if (!check.ok) summary += `<p class="warning">${check.warning}</p>`;
 
+  const n = view.players.length;
+  const lady = `
+    <h3 class="picker-sub">Reglas extra</h3>
+    <label class="character lady-option">
+      <span class="thumb thumb-md lady-thumb" aria-hidden="true">${icon('droplet')}</span>
+      <span class="character-text">
+        <strong>Dama del Lago</strong>
+        <small>Después de las misiones 2, 3 y 4, quien la tiene ve en secreto el bando de otro jugador y se la pasa.${n && n < 7 ? ' Se recomienda con 7 o más jugadores.' : ''}</small>
+      </span>
+      <input type="checkbox" class="switch" data-option="lady" ${view.options.lady ? 'checked' : ''} ${isHost ? '' : 'disabled'}>
+    </label>`;
+
   return `
     <section class="picker">
       <h2>Personajes</h2>
       ${isHost ? '' : '<p class="hint">Solo el anfitrión puede cambiarlos.</p>'}
       ${items}
       ${summary}
+      ${lady}
     </section>`;
 }
 
@@ -501,6 +555,13 @@ function renderRoleCard(view) {
        </div>`
     : '';
 
+  const ladyLines = view.lady && view.lady.myChecks.length
+    ? `<div class="knowledge lady-knowledge">
+         <p>${icon('droplet')} La Dama del Lago te mostró:</p>
+         <ul>${view.lady.myChecks.map((c) => `<li class="team-${c.team}">${nameOf(view, c.targetId)}: ${c.team === 'good' ? 'leal' : 'malvado'}</li>`).join('')}</ul>
+       </div>`
+    : '';
+
   return `
     <section class="role-card team-${me.team} ${roleJustOpened ? 'flip-in' : ''}">
       <div class="role-art">
@@ -512,6 +573,7 @@ function renderRoleCard(view) {
         <h2>${me.roleName}</h2>
         <p>${me.description}</p>
         ${knowledge}
+        ${ladyLines}
         <button class="btn ink small" data-action="toggle-role">Ocultar mi rol</button>
       </div>
     </section>`;
@@ -525,6 +587,7 @@ function renderPhase(view) {
     case 'team_vote': return renderTeamVote(view);
     case 'quest': return renderQuest(view);
     case 'assassination': return renderAssassination(view);
+    case 'lady': return renderLady(view);
     case 'game_over': return renderGameOver(view);
     default: return '';
   }
@@ -627,6 +690,29 @@ function renderQuest(view) {
     </div>`;
 }
 
+function renderLady(view) {
+  const holder = view.players.find((p) => p.id === view.lady.holderId);
+  const holderName = nameOf(view, view.lady.holderId);
+
+  if (view.lady.holderId === view.myId) {
+    return `
+      <h2>${icon('droplet', 'title-icon')} Tienes la Dama del Lago</h2>
+      <p>Toca en la mesa a quien quieras examinar. Solo tú verás si es leal o malvado, y luego la Dama pasa a esa persona.</p>
+      <p class="hint">No puedes examinar a quien ya tuvo la Dama. Puedes contar lo que viste… o mentir.</p>`;
+  }
+  if (holder && !holder.connected) {
+    return `
+      <h2>${holderName} tiene la Dama del Lago</h2>
+      <p>Se desconectó. Esperemos a que regrese a la pestaña.</p>
+      ${isHostView(view)
+        ? '<button class="btn ghost" data-action="skip-lady">Seguir sin usar la Dama esta vez</button>'
+        : '<p class="hint">Si no vuelve, el anfitrión puede seguir sin usarla.</p>'}`;
+  }
+  return `
+    <h2>${icon('droplet', 'title-icon')} La Dama del Lago</h2>
+    <p><strong>${holderName}</strong> está eligiendo a quién examinar. Solo ella o él verá su bando.</p>`;
+}
+
 function renderAssassination(view) {
   const evil = (view.revealedEvil || []).map((e) => `<li>${nameOf(view, e.id)} <small>${e.roleName}</small></li>`).join('');
   const evilList = `<ul class="evil-list">${evil}</ul>`;
@@ -692,6 +778,11 @@ function renderLastResults(view) {
         ${view.lastQuest.fails === 0 ? 'Nadie jugó fracaso.' : `Hubo ${view.lastQuest.fails} carta(s) de fracaso.`}</p>`;
   }
 
+  if (view.lady && view.lady.checks.length) {
+    const last = view.lady.checks[view.lady.checks.length - 1];
+    html += `<p><strong>Dama del Lago:</strong> ${nameOf(view, last.holderId)} examinó a ${nameOf(view, last.targetId)}.</p>`;
+  }
+  if (html) html += '<p class="hint">Toca un sello de la mesa para ver el historial de esa misión.</p>';
   return html ? `<section class="log"><h3>Lo último que pasó</h3>${html}</section>` : '';
 }
 
@@ -775,6 +866,8 @@ function questRevealScreen(q) {
     </div>`).join('');
 
   const seconds = questRevealSeconds(q);
+  cards.forEach((_, i) => playSound('flip', 0.7 + i * 0.55 + 0.15));
+  playSound(q.success ? 'success' : 'fail', seconds);
   return {
     autoClose: seconds + 3,
     html: `
@@ -800,6 +893,7 @@ function evilRevealScreen(view) {
       <small>${e.roleName}</small>
     </div>`).join('');
   const lastDelay = 1.4 + view.revealedEvil.length * 0.45;
+  view.revealedEvil.forEach((_, i) => playSound('drum', 1.1 + i * 0.45));
 
   return {
     autoClose: 0,
@@ -820,12 +914,49 @@ function evilRevealScreen(view) {
   };
 }
 
+// Dama del Lago: solo quien la usó ve esta pantalla
+function ladyRevealScreen(view, check) {
+  const target = view.players.find((p) => p.id === check.targetId);
+  const good = check.team === 'good';
+  playSound('lady');
+  playSound(good ? 'success' : 'drum', 1.5);
+  return {
+    autoClose: 0,
+    html: `
+      <div class="reveal-box lady-reveal" role="dialog" aria-label="Resultado de la Dama del Lago">
+        <p class="reveal-kicker">${icon('droplet')} La Dama del Lago te muestra…</p>
+        <div class="kill-card lady-card">
+          <div class="kill-inner">
+            <div class="kill-face kill-back lady-back">
+              <span class="kill-initials">${initials(target.name)}</span>
+              <strong>${escapeHtml(target.name)}</strong>
+            </div>
+            <div class="kill-face kill-front team-${check.team}">
+              <span class="lady-seal">${icon(good ? 'shield-halved' : 'skull')}</span>
+              <strong>${escapeHtml(target.name)}</strong>
+              <small>${good ? 'Leal a Arturo' : 'Siervo de Mordred'}</small>
+            </div>
+          </div>
+        </div>
+        <div class="kill-end">
+          <h2 class="${good ? 'is-good' : 'is-evil'}">${escapeHtml(target.name)} es ${good ? 'leal' : 'malvado'}</h2>
+          <p>Solo tú lo sabes. La Dama pasa ahora a ${escapeHtml(target.name)}.</p>
+          <button class="btn ghost small" data-reveal="close">Entendido</button>
+        </div>
+      </div>`,
+  };
+}
+
 // 3) Resultado del asesinato: la carta del elegido se voltea
 function assassinationScreen(view) {
   const target = view.revealedRoles.find((r) => r.id === view.assassinTargetId);
   const player = view.players.find((p) => p.id === target.id);
   const name = nameOf(view, target.id);
   const wasMerlin = target.role === 'MERLIN';
+  playSound('whoosh', 1.15);
+  playSound('stab', 1.6);
+  playSound('flip', 1.95);
+  playSound(wasMerlin ? 'defeat' : 'victory', 2.8);
 
   return {
     autoClose: 0,
@@ -860,6 +991,7 @@ function assassinationScreen(view) {
 // 4) Veredicto (cuando se gana sin asesinato: 3 misiones fallidas, 5 rechazos o sin Merlín)
 function verdictScreen(view) {
   const good = view.winner === 'good';
+  playSound(good ? 'victory' : 'defeat', 0.3);
   return {
     autoClose: 0,
     html: `
@@ -871,6 +1003,110 @@ function verdictScreen(view) {
         <button class="btn primary" data-reveal="close">Ver los roles</button>
       </div>`,
   };
+}
+
+// ---------- Historial de una misión (al tocar un sello) ----------
+
+function openQuestHistory(questIndex) {
+  const view = currentView;
+  if (!view) return;
+  const result = view.questResults[questIndex];
+  const proposals = (view.voteHistory || []).filter((v) => v.questIndex === questIndex);
+  const names = (ids) => ids.map((id) => nameOf(view, id)).join(', ') || 'nadie';
+
+  const proposalsHtml = proposals.map((v, i) => {
+    const yes = Object.keys(v.votes).filter((id) => v.votes[id]);
+    const no = Object.keys(v.votes).filter((id) => !v.votes[id]);
+    const missing = view.players.filter((p) => !(p.id in v.votes)).map((p) => p.id);
+    return `
+      <li class="history-item ${v.approved ? 'approved' : 'rejected'}">
+        <p class="history-head">
+          <strong>Propuesta ${i + 1}</strong> de ${nameOf(view, v.leaderId)}
+          <span class="history-tag">${v.approved ? 'Aprobada' : 'Rechazada'}</span>
+        </p>
+        <p>Equipo: <strong>${names(v.team)}</strong></p>
+        <p class="history-votes">
+          <span class="yes">A favor: ${names(yes)}</span><br>
+          <span class="no">En contra: ${names(no)}</span>
+          ${missing.length ? `<br><span class="muted">No alcanzaron a votar: ${names(missing)}</span>` : ''}
+        </p>
+      </li>`;
+  }).join('');
+
+  let resultHtml = '<p class="hint">La misión todavía no termina.</p>';
+  if (result) {
+    resultHtml = `
+      <div class="history-result ${result.success ? 'success' : 'fail'}">
+        <strong>${result.success ? 'Misión cumplida' : 'Misión fracasada'}</strong>
+        <span>${result.fails === 0 ? 'Nadie jugó fracaso.' : `${result.fails} carta(s) de fracaso.`}</span>
+        <span>Fueron: ${names(result.team)}</span>
+      </div>`;
+  }
+
+  const ladyCheck = view.lady && view.lady.checks.find((c) => c.afterQuest === questIndex + 1);
+  const ladyHtml = ladyCheck
+    ? `<p class="history-lady">${icon('droplet')} Después de esta misión, ${nameOf(view, ladyCheck.holderId)} usó la Dama del Lago con ${nameOf(view, ladyCheck.targetId)}.</p>`
+    : '';
+
+  openModal({
+    title: `Misión ${questIndex + 1}`,
+    tone: 'history',
+    body: `
+      ${resultHtml}
+      ${proposals.length ? `<ol class="history-list">${proposalsHtml}</ol>` : '<p class="hint">Todavía no se ha votado ningún equipo.</p>'}
+      ${ladyHtml}`,
+    actions: [{ label: 'Cerrar', value: 'ok', kind: 'ink' }],
+  });
+}
+
+// ---------- Reglas ----------
+
+function openRules() {
+  openModal({
+    title: 'Cómo se juega',
+    tone: 'rules',
+    body: `
+      <p>Los <strong>leales a Arturo</strong> quieren completar 3 misiones. Entre ellos se esconden los
+      <strong>siervos de Mordred</strong>, que intentan sabotearlas sin que los descubran.</p>
+
+      <h3>Cada turno</h3>
+      <ol>
+        <li><strong>El líder arma un equipo</strong> tocando a los jugadores en la mesa. El liderazgo rota en cada turno.</li>
+        <li><strong>Todos votan</strong> si aprueban el equipo. Se decide en cuanto la mayoría vota igual.
+          Si se rechazan 5 equipos seguidos, ganan los malvados.</li>
+        <li><strong>El equipo va a la misión</strong> y cada quien juega en secreto Éxito o Fracaso.
+          Los leales solo pueden jugar Éxito. Con una carta de Fracaso, la misión falla.</li>
+      </ol>
+      <p class="hint">Con 7 o más jugadores, la cuarta misión necesita 2 cartas de Fracaso para fallar.</p>
+
+      <h3>Cómo se gana</h3>
+      <p>Si fallan 3 misiones, ganan los malvados. Si se cumplen 3, los malvados se revelan y el
+      <strong>Asesino</strong> tiene una última oportunidad: si adivina quién es <strong>Merlín</strong>, ganan los malos.</p>
+
+      <h3>Personajes</h3>
+      <ul class="rules-roles">
+        <li><strong>Merlín:</strong> conoce a los malvados (excepto a Mordred). Tiene que ayudar sin que lo descubran.</li>
+        <li><strong>Percival:</strong> ve a Merlín y a Morgana, pero no sabe quién es quién.</li>
+        <li><strong>Leal servidor:</strong> no sabe nada; descubre a los traidores en la discusión.</li>
+        <li><strong>Asesino:</strong> si los leales ganan, puede matar a Merlín.</li>
+        <li><strong>Morgana:</strong> Percival la ve como si fuera Merlín.</li>
+        <li><strong>Mordred:</strong> Merlín no sabe que es malvado.</li>
+        <li><strong>Oberón:</strong> malvado, pero no conoce a los otros y ellos no lo conocen.</li>
+        <li><strong>Esbirro:</strong> conoce a sus compañeros y sabotea.</li>
+      </ul>
+
+      <h3>Dama del Lago (opcional)</h3>
+      <p>Después de las misiones 2, 3 y 4, quien tiene la Dama examina en secreto a otro jugador y ve si es leal o malvado.
+      Luego la Dama pasa a esa persona. No se puede examinar a quien ya la tuvo. Lo que se cuenta después puede ser mentira.</p>
+
+      <h3>Consejos</h3>
+      <ul>
+        <li>Toca un sello de la mesa para ver quién fue a esa misión y quién votó a favor.</li>
+        <li>Abre tu carta de rol solo cuando nadie esté viendo tu pantalla.</li>
+        <li>Lo mejor del juego es la discusión en voz alta: acusen, defiéndanse y miren cómo votan los demás.</li>
+      </ul>`,
+    actions: [{ label: 'Entendido', value: 'ok', kind: 'primary' }],
+  });
 }
 
 // ---------- Modal del Asesino ----------
@@ -1025,7 +1261,37 @@ app.addEventListener('click', (e) => {
     case 'toggle-role':
       roleVisible = !roleVisible;
       roleJustOpened = roleVisible;
+      if (roleVisible) playSound('flip');
       renderView(currentView);
+      break;
+    case 'show-rules':
+      openRules();
+      break;
+    case 'toggle-sound':
+      setMuted(!isMuted());
+      if (!isMuted()) playSound('chime');
+      if (currentView) renderView(currentView);
+      break;
+    case 'quest-history':
+      openQuestHistory(Number(el.dataset.q));
+      break;
+    case 'lady-pick': {
+      const target = currentView.players.find((p) => p.id === el.dataset.id);
+      confirmModal({
+        title: `¿Examinar a ${escapeHtml(target.name)}?`,
+        message: 'Verás en secreto si es leal o malvado, y la Dama del Lago pasará a esa persona.',
+        confirmLabel: 'Examinar',
+        cancelLabel: 'Elegir a otro',
+      }).then((ok) => { if (ok) sendAction({ type: 'lady', targetId: target.id }); });
+      break;
+    }
+    case 'skip-lady':
+      confirmModal({
+        title: '¿Seguir sin la Dama?',
+        message: 'Esta vez no se usará la Dama del Lago. La conserva quien la tiene.',
+        confirmLabel: 'Seguir',
+        cancelLabel: 'Esperar',
+      }).then((ok) => { if (ok) sendAction({ type: 'skip_lady' }); });
       break;
     case 'resume-session':
       resumeSession();

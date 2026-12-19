@@ -1429,6 +1429,157 @@ button.seat:focus-visible .token { outline: 2px solid var(--gilt); outline-offse
 .msg.is-sticker.msg-in .sticker { animation: sticker-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); }
 @keyframes sticker-pop { from { opacity: 0; transform: scale(0.4) rotate(-12deg); } }
 
+
+/* ---------- Íconos ---------- */
+
+.icon { width: 1em; height: 1em; display: inline-block; vertical-align: -0.125em; flex: 0 0 auto; }
+.title-icon { color: var(--azure); margin-right: 4px; }
+
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--gilt-soft);
+  border-radius: 6px;
+  background: rgba(17, 24, 51, 0.6);
+  color: var(--gilt);
+  font-size: 16px;
+  cursor: pointer;
+}
+.icon-btn:hover { border-color: var(--gilt); }
+.icon-btn[aria-pressed="false"] { color: var(--mist); }
+.topbar-actions { align-items: center; gap: 6px; }
+
+.rules-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 16px; color: var(--vellum); }
+.rules-link .icon { color: var(--gilt); }
+
+/* ---------- Dama del Lago ---------- */
+
+.lady-badge {
+  position: absolute;
+  left: -8px;
+  bottom: -6px;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(160deg, #CFE3F7, #6C95CC);
+  color: #17325A;
+  font-size: 11px;
+  box-shadow: 0 0 0 2px var(--lapis-deep), 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.lady-badge.lady-new { animation: lady-drop 0.7s cubic-bezier(0.3, 1.5, 0.5, 1) backwards; }
+@keyframes lady-drop { from { opacity: 0; transform: translateY(-24px) scale(1.6); } }
+
+/* Quién se puede examinar y quién no */
+.seat.lady-candidate .token { border-color: #9DBDE8; box-shadow: 0 0 0 3px rgba(108, 149, 204, 0.35); }
+.seat.lady-candidate:hover .token, .seat.lady-candidate:focus-visible .token { background: #2F4E7E; }
+.seat.lady-blocked { opacity: 0.45; }
+
+.picker-sub { margin-top: 18px; font-size: 19px; color: var(--vellum); }
+.lady-thumb { background: linear-gradient(160deg, #CFE3F7, #6C95CC); color: #17325A; font-size: 20px; }
+.character.lady-option .character-text strong { color: #CFE3F7; }
+
+.lady-knowledge p { display: flex; align-items: center; gap: 6px; }
+.lady-knowledge li.team-good { border-color: var(--azure); color: #2E5A92; }
+.lady-knowledge li.team-evil { border-color: var(--oxblood); color: var(--oxblood); }
+
+/* Pantalla privada de la Dama */
+.lady-reveal .reveal-kicker { display: inline-flex; align-items: center; gap: 8px; color: #CFE3F7; }
+.lady-card { animation: none; }
+.lady-card .kill-inner { animation-delay: 1s; }
+.lady-back { background: linear-gradient(160deg, #3A5A8A, #1E3358); }
+.lady-seal { font-size: 56px; color: var(--vellum); line-height: 1; }
+.lady-reveal .kill-end { animation-delay: 1.7s; }
+.lady-reveal .kill-end h2.is-good { color: #9DBDE8; }
+.lady-reveal .kill-end h2.is-evil { color: #F0B8B0; }
+.lady-reveal::before {
+  content: '';
+  position: absolute;
+  inset: -30% -20%;
+  z-index: -1;
+  background: radial-gradient(circle at 50% 40%, rgba(108, 149, 204, 0.4), rgba(108, 149, 204, 0) 60%);
+  animation: ember 1.2s ease-out backwards;
+}
+.lady-reveal { position: relative; }
+
+/* ---------- Historial de misiones ---------- */
+
+button.seal {
+  padding: 0;
+  font: inherit;
+  font-family: var(--display);
+  font-size: 16px;
+  cursor: pointer;
+}
+button.seal:hover { transform: scale(1.1); }
+button.seal:focus-visible { outline: 2px solid var(--gilt); outline-offset: 3px; }
+
+.modal.history { width: min(94vw, 440px); }
+.history-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: #fff;
+}
+.history-result.success { background: linear-gradient(135deg, #4F7CB8, #34598C); }
+.history-result.fail { background: linear-gradient(135deg, #9B3030, #6E2020); }
+.history-result strong { font-family: var(--display); font-weight: 400; font-size: 21px; }
+.history-result span { font-size: 15px; opacity: 0.92; }
+
+.history-list { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.history-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border-left: 4px solid var(--mist);
+  background: rgba(43, 33, 24, 0.06);
+  font-size: 15px;
+}
+.history-item.approved { border-left-color: var(--azure); }
+.history-item.rejected { border-left-color: var(--oxblood); }
+.history-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.history-tag {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--mist);
+}
+.history-item.approved .history-tag { background: var(--azure); }
+.history-item.rejected .history-tag { background: var(--oxblood); }
+.history-votes { margin-top: 4px; }
+.history-votes .yes { color: #2E5A92; }
+.history-votes .no { color: var(--oxblood); }
+.history-votes .muted { color: #7A6C5A; }
+.history-lady {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(108, 149, 204, 0.15);
+  color: #17325A;
+  font-size: 15px;
+}
+.history-lady .icon { margin-top: 3px; color: #34598C; }
+
+/* ---------- Reglas ---------- */
+
+.modal.rules { width: min(94vw, 560px); max-height: 88vh; }
+.modal.rules h3 { margin: 12px 0 2px; font-size: 21px; color: var(--ink); }
+.modal.rules ol, .modal.rules ul { margin: 4px 0; padding-left: 20px; }
+.modal.rules li + li { margin-top: 4px; }
+.modal.rules .rules-roles { list-style: none; padding-left: 0; }
+
 /* ---------- Menos movimiento ---------- */
 
 @media (prefers-reduced-motion: reduce) {

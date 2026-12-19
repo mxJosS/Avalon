@@ -70,6 +70,7 @@ function handleChatEvent(msg) {
     chatMessages.push(msg.message);
     if (chatMessages.length > 100) chatMessages.shift();
     const mine = msg.message.playerId === myPlayerId();
+    if (!mine) playSound('tick'); // viene de sound.js
     if (!chatOpen && !mine) {
       chatUnread++;
       showChatPeek(msg.message);

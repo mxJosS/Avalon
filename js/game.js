@@ -16,7 +16,7 @@ function createGame(hostId) {
     hostId,
     phase: 'lobby',
     players: [],          // { id, name, role, connected }
-    options: { ...personajes_por_defecto }, // { MERLIN: true, PERCIVAL: true, ... }
+    options: { ...personajes_por_defecto, lady: false }, // personajes + Dama del Lago
     leaderIndex: 0,
     questIndex: 0,        // 0 a 4
     questResults: [],     // { success, fails, team }
@@ -29,6 +29,8 @@ function createGame(hostId) {
     winner: null,         // 'good' | 'evil'
     winReason: '',
     assassinTargetId: null,
+    voteHistory: [],      // cada equipo votado: { questIndex, leaderId, team, votes, approved }
+    lady: null,           // Dama del Lago: { holderId, heldBy: [ids], checks: [{ holderId, targetId, team, afterQuest }] }
   };
 }
 
@@ -136,9 +138,13 @@ function startGame(state) {
   if (!result.ok) return result;
   state.players.forEach((p, i) => { p.role = result.roles[i]; });
 
+  const leaderIndex = Math.floor(Math.random() * n);
+  // La Dama empieza con quien está a la derecha del primer líder (el anterior en la mesa)
+  const ladyHolder = state.players[(leaderIndex - 1 + n) % n];
+
   Object.assign(state, {
     phase: 'team_building',
-    leaderIndex: Math.floor(Math.random() * n),
+    leaderIndex,
     questIndex: 0,
     questResults: [],
     rejections: 0,
@@ -150,6 +156,10 @@ function startGame(state) {
     winner: null,
     winReason: '',
     assassinTargetId: null,
+    voteHistory: [],
+    lady: state.options.lady
+      ? { holderId: ladyHolder.id, heldBy: [ladyHolder.id], checks: [] }
+      : null,
   });
   return okResult();
 }
@@ -169,6 +179,7 @@ function handleAction(state, playerId, action) {
       for (const id of personajes_opcionales) {
         if (id in opts) state.options[id] = !!opts[id];
       }
+      if ('lady' in opts) state.options.lady = !!opts.lady;
       return okResult();
     }
     case 'start':
@@ -188,6 +199,9 @@ function handleAction(state, playerId, action) {
     case 'assassinate':
       return assassinate(state, player, action.targetId);
 
+    case 'lady':
+      return useLady(state, player, action.targetId);
+
     case 'back_to_lobby':
       if (!isHost || state.phase !== 'game_over') return errorResult('Solo el anfitrión puede reiniciar.');
       backToLobby(state);
@@ -206,6 +220,14 @@ function handleAction(state, playerId, action) {
       if (state.phase !== 'team_building') return errorResult('No es momento de elegir equipo.');
       if (currentLeader(state).connected) return errorResult('El líder sigue conectado.');
       nextLeader(state); // no cuenta como rechazo
+      return okResult();
+    }
+
+    case 'skip_lady': {
+      if (!isHost) return errorResult('Solo el anfitrión puede saltar la Dama.');
+      if (state.phase !== 'lady') return errorResult('No es momento de la Dama del Lago.');
+      if (findPlayer(state, state.lady.holderId).connected) return errorResult('Quien tiene la Dama sigue conectado.');
+      nextLeader(state); // esta vez no se usa; la Dama se queda con quien la tiene
       return okResult();
     }
 
@@ -276,6 +298,13 @@ function closeVoteWithCurrentVotes(state) {
 
 function resolveVote(state, approved) {
   state.lastVote = { team: [...state.proposedTeam], votes: { ...state.votes }, approved };
+  state.voteHistory.push({
+    questIndex: state.questIndex,
+    leaderId: currentLeader(state).id,
+    team: [...state.proposedTeam],
+    votes: { ...state.votes },
+    approved,
+  });
 
   if (approved) {
     state.rejections = 0;
@@ -328,7 +357,40 @@ function resolveQuest(state) {
     return;
   }
   state.questIndex++;
+  // Dama del Lago: se usa al terminar la 2ª, 3ª y 4ª misión
+  if (state.lady && state.questResults.length >= 2 && state.questResults.length <= 4) {
+    state.proposedTeam = [];
+    state.phase = 'lady';
+    return;
+  }
   nextLeader(state);
+}
+
+// ---------- Dama del Lago ----------
+
+// A quién puede examinar: a nadie que ya haya tenido la Dama (ni a sí mismo)
+function ladyCandidates(state) {
+  if (!state.lady) return [];
+  return state.players.filter((p) => !state.lady.heldBy.includes(p.id)).map((p) => p.id);
+}
+
+function useLady(state, player, targetId) {
+  if (state.phase !== 'lady' || !state.lady) return errorResult('No es momento de la Dama del Lago.');
+  if (state.lady.holderId !== player.id) return errorResult('No tienes a la Dama del Lago.');
+  if (!ladyCandidates(state).includes(targetId)) return errorResult('No puedes examinar a ese jugador.');
+
+  const target = findPlayer(state, targetId);
+  state.lady.checks.push({
+    holderId: player.id,
+    targetId,
+    team: roles[target.role].team, // solo el bando, nunca el personaje
+    afterQuest: state.questResults.length,
+  });
+  // La Dama pasa al jugador examinado
+  state.lady.holderId = targetId;
+  state.lady.heldBy.push(targetId);
+  nextLeader(state);
+  return okResult();
 }
 
 function assassinate(state, player, targetId) {
@@ -411,7 +473,19 @@ function getPlayerView(state, playerId) {
     questSizes: sizes,
     failsRequired: sizes ? sizes.map((_, i) => failsRequired(n, i)) : null,
     votesNeeded: votesNeeded(state),
-    questResults: state.questResults.map((r) => ({ success: r.success, fails: r.fails })),
+    questResults: state.questResults.map((r) => ({ success: r.success, fails: r.fails, team: [...r.team] })),
+    // Historial público: en Avalon los equipos y los votos se ven
+    voteHistory: state.voteHistory || [],
+    // Dama del Lago: todos ven quién examinó a quién; el bando solo lo ve quien la usó
+    lady: state.lady
+      ? {
+          holderId: state.lady.holderId,
+          heldBy: [...state.lady.heldBy],
+          candidates: state.phase === 'lady' ? ladyCandidates(state) : [],
+          checks: state.lady.checks.map((c) => ({ holderId: c.holderId, targetId: c.targetId, afterQuest: c.afterQuest })),
+          myChecks: state.lady.checks.filter((c) => c.holderId === playerId).map((c) => ({ ...c })),
+        }
+      : null,
     rejections: state.rejections,
     proposedTeam: [...state.proposedTeam],
     votedIds: Object.keys(state.votes),        // quién ya votó (no qué votó)
